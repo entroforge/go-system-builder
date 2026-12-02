@@ -39,4 +39,4 @@ separation is not a claim that a live host filesystem sandbox exists.
 Live host adapters, actual business project inputs, oracle isolation, repeated
 A/B evaluations and production metrics remain outside the current runner. The
 shared observation and validation boundaries are defined in the
-[L4 runtime control plane](../../blueprint/l4-mechanisms/L4-runtime-control-plane.md#7-错误观测与成本).
+[L4 runtime control plane](../../blueprint/l4-mechanisms/README.md).

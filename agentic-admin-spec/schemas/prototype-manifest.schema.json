@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentic-admin-spec.local/schemas/prototype-manifest.schema.json",
+  "title": "Prototype Scenario Manifest Contract (S2)",
+  "description": "02C 六态可交互原型交付契约，对齐 go-system-builder Scenario Manifest",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "workflow_version",
+    "scenario",
+    "module_id",
+    "status",
+    "inputs",
+    "outputs",
+    "covers",
+    "review",
+    "human_decisions",
+    "risks",
+    "supersedes",
+    "change_request_id"
+  ],
+  "properties": {
+    "schema_version": { "type": "string", "minLength": 1 },
+    "workflow_version": { "type": "string", "minLength": 1 },
+    "scenario": { "type": "string", "const": "prototypes" },
+    "module_id": { "type": "string", "minLength": 2 },
+    "status": { "type": "string", "enum": ["draft", "approved", "superseded"] },
+    "inputs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["manifest", "version"],
+        "properties": {
+          "manifest": { "type": "string", "minLength": 1 },
+          "version": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "outputs": {
+      "type": "object",
+      "required": ["entry_file", "seed_data_file", "six_states_harness_verified"],
+      "properties": {
+        "entry_file": { "type": "string", "minLength": 1 },
+        "seed_data_file": { "type": "string", "minLength": 1 },
+        "salt_wireframes": { "type": "array", "items": { "type": "string" } },
+        "six_states_harness_verified": { "type": "boolean" }
+      }
+    },
+    "covers": { "type": "array", "items": { "type": "string", "const": "S2" } },
+    "review": {
+      "type": "object",
+      "required": ["status", "report_paths", "reviewer_assignment"],
+      "properties": {
+        "status": { "type": "string", "enum": ["passed", "failed"] },
+        "report_paths": { "type": "array", "items": { "type": "string" } },
+        "reviewer_assignment": { "type": "string", "minLength": 1 }
+      }
+    },
+    "human_decisions": { "type": "array", "items": { "type": "string" } },
+    "risks": { "type": "array", "items": { "type": "string" } },
+    "supersedes": { "type": ["string", "null"] },
+    "change_request_id": { "type": ["string", "null"] }
+  }
+}

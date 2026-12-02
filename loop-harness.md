@@ -699,7 +699,7 @@ If a binding is missing, retry with the command above; run `loop-harness explain
 
 _release_audit → verification_
 
-A functional or contract defect found in the release audit restarts the complete review round (L3-S10 §4.6). Affected historical PASS evidence is invalidated at S9.3 impact_reconciliation (agent-protocol §S9), not here: the action fail-closes on the affected paths the automatic PreToolUse path cannot supply while S10 freezes the product surface, and the record-derived sweep would invalidate the change-impact ledger the next round must freeze from.
+A functional or contract defect found in the release audit restarts the complete review round (L3 实现工作流 S10). Affected historical PASS evidence is invalidated at S9.3 impact_reconciliation (agent-protocol §S9), not here: the action fail-closes on the affected paths the automatic PreToolUse path cannot supply while S10 freezes the product surface, and the record-derived sweep would invalidate the change-impact ledger the next round must freeze from.
 
 _No guards._
 

@@ -2,7 +2,7 @@
 .claude/
 
 # Project-instance files (local to each target project; never commit back)
-AGENTS.md
+/AGENTS.md
 /docs/project-map.md
 /docs/requirements/REQ-[0-9]*.md
 
@@ -49,3 +49,7 @@ Thumbs.db
 
 # Local framework maintenance archives (not reusable template assets)
 /.local/
+
+# ZCode session-local plans and workflow drafts
+/.zcode/plans/
+/.zcode/workflow-drafts/

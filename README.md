@@ -18,7 +18,7 @@ Reusable documentation scaffolding for AI/Agent-assisted software delivery.
 
 Start with the [documentation index](docs/README.md) and [document map](docs/DOCUMENT-MAP.md).
 The [framework index](blueprint/README.md) separates L1 principles, L2 lifecycle,
-L3 stages, and L4 mechanisms.
+L3 dynamic workflows, and L4 ZCode-native mechanisms.
 Root `blueprint/` documents the template itself; it is separate from target-project
 `docs/` and is excluded from release packages.
 

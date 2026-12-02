@@ -1,6 +1,6 @@
 # S5 阶段答卷交互原型
 
-这是工厂维护用的隔离契约原型，对应 [L4 阶段答卷](../../blueprint/l4-mechanisms/L4-stage-form.md) 与 [L4 手续收敛](../../blueprint/l4-mechanisms/L4-procedure-reduction.md)。不在 release include 白名单内。
+这是工厂维护用的隔离契约原型，对应 [L4 阶段答卷](../../blueprint/l4-mechanisms/README.md) 与 [L4 手续收敛](../../blueprint/l4-mechanisms/README.md)。不在 release include 白名单内。
 
 生产 Harness 的阶段答卷仍未实现。原型只运行在浏览器内存；不读取或修改项目 Runtime/journal，不调用 Claude、Git、合并或发布。关闭/刷新即丢弃演示。subjectVersion 是模拟冻结身份，不是实际 SHA 校验；owner 由演示角色切换器模拟，不是身份认证。
 
