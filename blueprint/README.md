@@ -1,13 +1,13 @@
 # 工程蓝图
 
-blueprint 是人类与 agent 建立设计共识的入口，也是框架维护者的全局开发指引，只保存 L1～L4 的现行设计。它采用**“形散而神不散”**的总体架构：S0–S5 设计态由多个独立专精的工作流套件按**系统/子系统整体设计**分域推进（彻底废止“一 REQ 一设计”），通过 `docs/` 权威事实源与 `handoff/` Manifest 串联；S6–S11 执行态交由平台无关的 **Issue 与 CI/CD（PR/MR）** 驱动落地（不绑定 GitHub、GitLab 或特定平台）。
+blueprint 是人类与 agent 建立设计共识的入口，也是框架维护者的全局开发指引，只保存 L1～L4 的现行设计。它采用**“形散而神不散”**的总体架构：S0–S5 设计态由多个独立专精的工作流套件按**系统/子系统整体设计**分域推进（彻底废止“一 REQ 一设计”），通过 `docs/` 权威事实源与项目根目录的 `ASSETS.md` 串联；S6–S11 执行态交由平台无关的 **Issue 与 CI/CD（PR/MR）** 驱动落地（不绑定 GitHub、GitLab 或特定平台）。
 
 | 层级 | 回答的问题 | 入口 |
 | --- | --- | --- |
 | L1 原则 | 为什么这样设计，哪些边界必须守住 | [设计原则](l1-principles/L1-design-principles.md) |
 | L2 工作流与 `docs/` 编排 | S0–S5 专精工作流版图、`docs/` 与 Issue/CI 平台分工、S0–S11 关注点表与变更分级 | [工作流目录与 docs 编排](l2-workflows/README.md) |
 | L3 动态工作流 | 工作流如何编排、Agent 如何组队、审查和返工如何闭环、停顿如何治理 | [工作流索引](l3-workflows/README.md) |
-| L4 原生机制 | ZCode 运行时、Manifest 版本链与 Issue 桥接契约、幂等与治理 | [机制索引](l4-mechanisms/README.md) |
+| L4 原生机制 | ZCode 运行时、资产看板、Issue 桥接契约、幂等与治理 | [机制索引](l4-mechanisms/README.md) |
 
 ### 已独立构建的专精工作流套件
 
@@ -80,7 +80,7 @@ L4 应解释机制为什么存在、如何工作、在各工作流怎样被正�
 
 1. **Workflow Runtime。** 厘清 run、journal、缓存、resume、amend 和新 run 的边界，说明副作用分级、幂等规则和恢复检查。
 2. **Workflow Completion。** 定义工作流完成契约、Readiness 两阶段签发、Change Class、漂移传播和多 REQ 并发；S0–S11 只是分类标签，以 L2 权威关注点表为准。
-3. **Handoff Manifest。** 说明各类 Manifest 的结构、版本链、`workflow_version` 和如何拒绝缺失或漂移输入。
+3. **资产看板。** 说明工作流收尾如何用 `tools/asset_board.py` 把本次目录登记到 `ASSETS.md`，以及未登记时下游为什么找不到产出。
 4. **Subagent 与 Assignment。** 解释角色文件的双重身份、具体责任、上下文、独立性记录和产物交接。
 5. **Escalation 与人工闸口。** 说明只有人能回答的问题如何暂停、提问、回答和继续，以及责任人和期望响应时间。
 6. **Artifact 与 Report。** 解释运行中观察、失败 salvaging 和最终交付物，避免重复报告和第二套状态。
@@ -108,4 +108,4 @@ L4 不能只列接口和禁止事项，也不能在多个文档中重复发明�
 
 本仓库作为多专精工作流的汇总框架，采用 ZCode 动态工作流承载 S0–S5 设计态，并以平台无关的 **Issue + PR/MR + CI/CD** 驱动 S6–S11 执行态（具体平台操作由领取任务的 Agent 自行调用 `gh` / `glab` / API 或加载对应平台操作 Skill 完成）。当前仓库仍保留历史 Go/Claude 实现，各专精工作流正按总纲逐步独立重构落地（目前已完成 [agentic-admin-spec](../agentic-admin-spec/README.md) 与 [agentic-ui-system](../agentic-ui-system/README.md) 蓝图）；不能因本层文档存在而推断全部工作流已适配完成。
 
-所有专精工作流通过 `docs/handoff/` Manifest 交接，记录消费的上游版本与 `workflow_version`；S5 通过 `delivery-plan-manifest.json` 与 `issues-plan.json` 桥接至目标平台的 Issue 与 CI/CD 流水线。单次执行状态由 ZCode journal 管理，不可重复副作用必须幂等化。真实 ZCode 与目标托管平台验收必须单独记录，不能用文档、单元测试或静态检查替代。
+所有专精工作流通过项目根目录的 `ASSETS.md` 交接。这份文件一开始是空的三列表。每个工作流的最后一步调用 `tools/asset_board.py register`，把本次目录登记上去；漏登记则工作流未完成，下游找不到该产出。Issue 清单留在交付计划自己的目录里，由它桥接至目标平台的 Issue 与 CI/CD 流水线。单次执行状态由 ZCode journal 管理，不可重复副作用必须幂等化。真实 ZCode 与目标托管平台验收必须单独记录，不能用文档、单元测试或静态检查替代。

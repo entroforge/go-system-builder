@@ -8,6 +8,7 @@
     "moduleId",
     "moduleName",
     "stage",
+    "programBaselineVersion",
     "walkingSkeleton",
     "outOfScopeList",
     "entitiesDependencyGraph",
@@ -26,6 +27,10 @@
     "stage": {
       "type": "string",
       "enum": ["L1-a", "L1-b", "L2", "L3"]
+    },
+    "programBaselineVersion": {
+      "type": ["string", "null"],
+      "description": "本模块设计消费的 Program Manifest 基线版本；无项目级基线时为 null"
     },
     "walkingSkeleton": {
       "type": "object",

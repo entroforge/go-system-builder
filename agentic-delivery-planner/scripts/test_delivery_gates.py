@@ -10,7 +10,11 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
 import validate_delivery_plan as vdp  # noqa: E402
+from tools.asset_board import upsert_asset  # noqa: E402
 
 
 def _write_json(path: Path, data: dict) -> None:
@@ -19,22 +23,14 @@ def _write_json(path: Path, data: dict) -> None:
 
 
 def _build_valid_fixture(root: Path, published: bool = False) -> None:
-    # Subsystem manifest + docs
     spec = root / "docs" / "02-subsystems" / "catalog" / "SPEC.md"
     spec.parent.mkdir(parents=True, exist_ok=True)
     spec.write_text(
         "# Catalog SPEC\n\n## DDL Schema {#ddl}\n...\n\n## State Commands {#state-commands}\n...\n",
         encoding="utf-8",
     )
-    _write_json(
-        root / "docs" / "handoff" / "subsystems" / "catalog.manifest.json",
-        {
-            "subsystem_id": "catalog",
-            "version": "1.0.0",
-            "docs_root": "docs/02-subsystems/catalog/",
-            "status": "ready_for_assembly",
-        },
-    )
+    upsert_asset(root, "catalog", "L1-a catalog subsystem design", "docs/02-subsystems/catalog/")
+    upsert_asset(root, "delivery-plan", "Issues, dependencies, and acceptance for this wave", "docs/03-delivery-plan/")
     _write_json(
         root / "docs" / "03-delivery-plan" / "consistency-report.json",
         {
@@ -107,31 +103,6 @@ def _build_valid_fixture(root: Path, published: bool = False) -> None:
                     "external_issue_ref": "#102" if published else None,
                 },
             ],
-        },
-    )
-
-    _write_json(
-        root / "docs" / "handoff" / "delivery-plan-manifest.json",
-        {
-            "schema_version": "2.0",
-            "workflow_id": "delivery-planner",
-            "workflow_version": "1",
-            "version": "1.0.0",
-            "mode": "plan_and_publish" if published else "plan_only",
-            "upstream": {"subsystems": [{"id": "catalog", "version": "1.0.0"}]},
-            "consistency_review": {
-                "status": "PASS",
-                "report_path": "docs/03-delivery-plan/consistency-report.json",
-                "auditor_assignment": "跨子系统审计·v1",
-            },
-            "plan_review": {"status": "PASS", "reviewer_assignment": "计划审查·v1"},
-            "issues_plan_path": "docs/03-delivery-plan/issues-plan.json",
-            "roadmap_path": "docs/03-delivery-plan/roadmap.md",
-            "ready_frontier": ["CAT-01"],
-            "critical_path": ["CAT-01", "CAT-02"],
-            "readiness": {"status": "ready", "blockers": []},
-            "supersedes": None,
-            "change_request_id": None,
         },
     )
 
@@ -220,6 +191,18 @@ class DeliveryGatesTest(unittest.TestCase):
 
             _build_valid_fixture(root, published=True)
             self.assertEqual(vdp.validate_gate_3(root, mode="plan_and_publish"), [])
+
+    def test_gate0_requires_registered_subsystem_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            upsert_asset(root, "catalog", "L1-a catalog subsystem design", "docs/02-subsystems/catalog/")
+            errs = vdp.validate_gate_0(root, ["catalog"])
+            self.assertTrue(any("目录不存在" in e for e in errs))
+
+            (root / "docs" / "02-subsystems" / "catalog").mkdir(parents=True)
+            self.assertEqual(vdp.validate_gate_0(root, ["catalog"]), [])
+            missing = vdp.validate_gate_0(root, ["order"])
+            self.assertTrue(any("未登记子系统 order" in e for e in missing))
 
 
 if __name__ == "__main__":

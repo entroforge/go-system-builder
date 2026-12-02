@@ -7,12 +7,12 @@
 ```text
 .
 ├── AGENTS.md                   # ZCode 工作区全局指令（演进台阶、单向闭包、负向禁令、验证命令）
-├── blueprint/                  # 只读方法论蓝图（00 总纲 / 01A-C 三分线 / 02A-C 收口与约束 / 03A-B 工作流架构与计划）
-├── schemas/                    # 10 份契约（5 份模块内中间契约 + 5 份跨工作流 Handoff Manifest / Readiness / DCR / Change Brief）
-├── scripts/                    # 零依赖 Python 确定性门禁校验器（Gate 0~4、S4 TASK DAG、Readiness 阶段一）与单元测试
-├── tools/workflow-kit/         # 作者阶段纯 TS 路由核心与内联构建器（build.py + --check 防漂移）
+├── blueprint/                  # 只读方法论蓝图（00 总纲 / 01A-C 三分线 / 02A-C 收口与约束 / 03A-C 工作流架构、计划与静态审计）
+├── schemas/                    # 模块实际消费契约与历史兼容 Schema（00/01A-C/audit/task-dag/change-brief/dcr 等）
+├── scripts/                    # 零依赖 Python 确定性门禁校验器（Schema 实例、Gate 0~4、TASK DAG、Readiness 阶段一）与单元测试
+├── tools/workflow-kit/         # 作者阶段纯 TS 路由核心、Node 回归测试与内联构建器（build.py + --check 防漂移）
 ├── .zcode/
-│   ├── agents/                 # 9 个工作区级专职子智能体（含 confirmer 与 readiness-verifier，支持双重身份剥离注入）
+│   ├── agents/                 # 11 个工作区级专职子智能体（含 Class A 作者/复核者、confirmer 与 readiness-verifier）
 │   └── workflows/              # ZCode 原生动态工作流脚本（admin-module-design.dwf.ts）
 ```
 
@@ -24,6 +24,8 @@
 python3 scripts/test_gates.py -v
 python3 scripts/test_workflow_audit.py -v
 python3 scripts/audit_workflow_design.py
+python3 tools/workflow-kit/build.py --check
+node --experimental-strip-types --test tools/workflow-kit/admin-route-core.test.ts
 ```
 
 ### 2. 在 ZCode 中运行动态工作流

@@ -16,6 +16,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import re
 import subprocess
@@ -33,7 +34,59 @@ FORBIDDEN_HUMAN_GATE_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
-SUPPORTED_GATES = {"0", "1A", "1B", "1C", "3", "4", "manifest", "dcr", "readiness", "all"}
+def _supported_gates(root: Path) -> set[str]:
+    """从 validate_gates.py 的 argparse choices 派生真实门禁集合，避免双份清单漂移。"""
+    validator = root / "scripts" / "validate_gates.py"
+    if not validator.is_file():
+        return set()
+    try:
+        tree = ast.parse(validator.read_text(encoding="utf-8"))
+    except SyntaxError:
+        return set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or not node.args:
+            continue
+        if not isinstance(node.args[0], ast.Constant) or node.args[0].value != "--gate":
+            continue
+        for keyword in node.keywords:
+            if keyword.arg != "choices" or not isinstance(keyword.value, (ast.List, ast.Tuple)):
+                continue
+            return {
+                element.value
+                for element in keyword.value.elts
+                if isinstance(element, ast.Constant) and isinstance(element.value, str)
+            }
+    return set()
+
+
+def _referenced_paths(text: str) -> set[str]:
+    patterns = (
+        r"blueprint/[^`\"'\s]+?\.md",
+        r"schemas/[A-Za-z0-9._-]+\.json",
+        r"scripts/[A-Za-z0-9._-]+\.py",
+        r"(?<!\.\./)tools/[A-Za-z0-9_./-]+\.(?:py|ts)",
+        r"\.\./tools/[A-Za-z0-9_./-]+\.(?:py|ts)",
+    )
+    paths: set[str] = set()
+    for pattern in patterns:
+        paths.update(re.findall(pattern, text))
+    return paths
+
+
+def _check_referenced_paths(root: Path, source: Path, text: str, label: str) -> list[str]:
+    errors: list[str] = []
+    for reference in sorted(_referenced_paths(text)):
+        candidate = (root / reference).resolve()
+        try:
+            candidate.relative_to(root.resolve())
+        except ValueError:
+            # 允许显式引用 monorepo 共享工具，但必须真实存在。
+            if not candidate.is_file():
+                errors.append(f"[{label} 引用完整性] {source.relative_to(root)} 引用了不存在的文件: {reference}")
+            continue
+        if not candidate.is_file():
+            errors.append(f"[{label} 引用完整性] {source.relative_to(root)} 引用了不存在的文件: {reference}")
+    return errors
 
 
 def _iter_purity_targets(root: Path) -> list[Path]:
@@ -110,7 +163,9 @@ def check_r2_runtime_contract(root: Path, run_build_check: bool = True) -> list[
 
     if run_build_check:
         build_script = root / "tools" / "workflow-kit" / "build.py"
-        if build_script.exists():
+        if not build_script.is_file():
+            errors.append("[R2 构建防漂移] 缺少 tools/workflow-kit/build.py，无法执行 --check")
+        else:
             proc = subprocess.run(
                 [sys.executable, str(build_script), "--check"],
                 cwd=str(root),
@@ -153,6 +208,7 @@ def check_r3_persona_integrity(root: Path) -> list[str]:
                 errors.append(f"[R3 角色完整性] {agent_file.relative_to(root)} frontmatter 缺少 name 或 description")
             if len(body) < 40:
                 errors.append(f"[R3 角色完整性] {agent_file.relative_to(root)} Persona 正文过短或为空")
+            errors.extend(_check_referenced_paths(root, agent_file, body, "R3 Persona"))
 
     existing_agents = {p.stem for p in agents_dir.glob("*.md")} if agents_dir.exists() else set()
     orphans = sorted(existing_agents - referenced_roles)
@@ -166,6 +222,9 @@ def check_r4_gate_and_schema_integrity(root: Path) -> list[str]:
     errors: list[str] = []
     wf_dir = root / ".zcode" / "workflows"
     schemas_dir = root / "schemas"
+    supported_gates = _supported_gates(root)
+    if not supported_gates:
+        errors.append("[R4 门禁引用] 无法从 scripts/validate_gates.py 解析 --gate choices")
 
     # Validate all schemas are valid JSON
     if schemas_dir.exists():
@@ -180,12 +239,13 @@ def check_r4_gate_and_schema_integrity(root: Path) -> list[str]:
         src = wf.read_text(encoding="utf-8")
 
         for gate in re.findall(r'(?:buildGateArgs|runGateWithRepair)\s*\(\s*["\']([^"\']+)["\']', src):
-            if gate not in SUPPORTED_GATES:
+            if gate not in supported_gates:
                 errors.append(f"[R4 门禁引用] {rel} 引用了未在 validate_gates.py 定义的门禁 '{gate}'")
 
         for schema_ref in set(re.findall(r'schemas/[a-zA-Z0-9._-]+\.json', src)):
             if not (root / schema_ref).exists():
                 errors.append(f"[R4 Schema 引用] {rel} 引用了不存在的 Schema 文件 '{schema_ref}'")
+        errors.extend(_check_referenced_paths(root, wf, src, "R4 工作流"))
 
     return errors
 
@@ -201,12 +261,9 @@ def check_r5_blueprint_sync(root: Path) -> list[str]:
     for wf in sorted(wf_dir.glob("*.dwf.ts")) if wf_dir.exists() else []:
         src = wf.read_text(encoding="utf-8")
         for phase_name in re.findall(r'phase\s*\(\s*["\']([^"\']+)["\']\s*\)', src):
-            prefix = phase_name.split(":", 1)[0].strip()
-            # Normalize e.g. "Stage 0 (S1)" -> check key marker "Stage 0" or "Class A"
-            key_token = re.sub(r"\s*\([^)]*\)", "", prefix).strip()
-            if key_token and key_token not in bp_text:
+            if phase_name not in bp_text:
                 errors.append(
-                    f"[R5 蓝图同步] {wf.name} 中的阶段 '{phase_name}'（标识 '{key_token}'）未在 blueprint/03A 中记录"
+                    f"[R5 蓝图同步] {wf.name} 中的阶段 '{phase_name}' 未在 blueprint/03A 的 phase 注册表中精确记录"
                 )
     return errors
 

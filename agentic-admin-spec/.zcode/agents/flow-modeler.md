@@ -17,7 +17,7 @@ injectAgentsMd: true
 
 输出 `modules/<module-id>/01B-flow.json`（所有对象名必须与 `01A-orca.json` 严格一致）：
 
-1. **Example Mapping 四色卡**：对每个写动词展开 `rules`、`happyPaths`、`edgeCases` 与 `questions`。凡需求中未明确的业务口径，必须如实记为 `status: "OPEN"` 的 `Question`，**严禁自行编造规则**。
+1. **Example Mapping 四色卡**：对每个写动词展开 `rules`、`happyPaths`、`edgeCases` 与 `questions`。凡需求中未明确的业务口径，必须采用最保守的资金/库存安全默认策略，把假设、理由与风险写入 `resolution` 并置为 `RESOLVED`；**严禁以 OPEN 状态交卷，严禁编造未经留痕的业务规则**。
 2. **状态三分法（漂移反证尺 + 专属命令尺）**：
    - `STORED` 状态必须绑定至少 1 个写入 Command（`setByCommands`）。
    - `DERIVED` 状态（如已售罄、已逾期）必须给出 `derivedFormula`，严禁落库。
@@ -34,4 +34,4 @@ python3 scripts/validate_gates.py --gate 1B --dir modules/<module-id>
 
 ## Forbidden Actions & 模糊口径处理
 - 只写 `modules/<module-id>/01B-flow.json`，不得修改 `00-scope.json`、`01A-orca.json` 或 `blueprint/`。
-- 凡 Example Mapping 中出现需求未明确的业务口径灰区（如退款阈值、超时时间），严禁留空或阻塞流水线，必须采用最保守的资金/库存安全默认策略，将其写入 `resolution` 并置为 `RESOLVED`（同时在 `SPEC.md` 风险与假设章节显式留痕）。
+- 凡 Example Mapping 中出现需求未明确的业务口径灰区（如退款阈值、超时时间），严禁留空或阻塞流水线，必须采用最保守的资金/库存安全默认策略，将其写入 `resolution` 并置为 `RESOLVED`。`resolution` 必须同时包含“采用的默认值 + 为什么保守 + 对应风险”，供 `spec-integrator` 原样继承到 `SPEC.md` 风险与假设章节。

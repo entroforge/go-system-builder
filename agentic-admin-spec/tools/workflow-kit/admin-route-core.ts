@@ -62,6 +62,34 @@ export function formatAssignment(a: Assignment): string {
   return lines.join("\n");
 }
 
+export interface RoutingSummary {
+  run01A: boolean;
+  run01B: boolean;
+  run01C: boolean;
+}
+
+export function deriveRouting(scope: unknown): RoutingSummary {
+  const routes = new Set<string>();
+  if (typeof scope === "object" && scope !== null) {
+    const scenarios = (scope as { subScenarioRouting?: unknown }).subScenarioRouting;
+    if (Array.isArray(scenarios)) {
+      for (const scenario of scenarios) {
+        if (typeof scenario !== "object" || scenario === null) continue;
+        const candidate = (scenario as { routes?: unknown }).routes;
+        if (!Array.isArray(candidate)) continue;
+        for (const route of candidate) {
+          if (route === "01A" || route === "01B" || route === "01C") routes.add(route);
+        }
+      }
+    }
+  }
+  return {
+    run01A: routes.has("01A"),
+    run01B: routes.has("01B"),
+    run01C: routes.has("01C"),
+  };
+}
+
 export function buildGateArgs(
   gate: string,
   moduleDir: string,
@@ -69,6 +97,9 @@ export function buildGateArgs(
     changeClass?: string;
     programBaselineVersion?: string;
     outPath?: string;
+    dcrFile?: string;
+    expectedTarget?: string;
+    expectedModuleId?: string;
   },
 ): string[] {
   const cmdArgs = ["scripts/validate_gates.py", "--gate", gate, "--dir", moduleDir];
@@ -80,6 +111,15 @@ export function buildGateArgs(
   }
   if (extra?.outPath) {
     cmdArgs.push("--out", extra.outPath);
+  }
+  if (extra?.dcrFile) {
+    cmdArgs.push("--dcr-file", extra.dcrFile);
+  }
+  if (extra?.expectedTarget) {
+    cmdArgs.push("--expected-target", extra.expectedTarget);
+  }
+  if (extra?.expectedModuleId) {
+    cmdArgs.push("--expected-module-id", extra.expectedModuleId);
   }
   return cmdArgs;
 }
@@ -94,11 +134,20 @@ export function filterVerifiedReworkTargets(
   if (verifiedItems.size === 0) {
     return [];
   }
-  return targets
-    .filter((t) => t.agent !== "spec-integrator")
-    .map((t) => ({
-      ...t,
-      failedItems: t.failedItems.filter((item) => verifiedItems.has(item)),
-    }))
-    .filter((t) => t.failedItems.length > 0);
+
+  const merged = new Map<ReworkTarget["agent"], ReworkTarget>();
+  for (const target of targets) {
+    const failedItems = target.failedItems.filter((item) => verifiedItems.has(item));
+    if (failedItems.length === 0) continue;
+    const existing = merged.get(target.agent);
+    if (!existing) {
+      merged.set(target.agent, { ...target, failedItems });
+      continue;
+    }
+    existing.failedItems = Array.from(new Set([...existing.failedItems, ...failedItems]));
+    existing.fixInstructions = [existing.fixInstructions, target.fixInstructions]
+      .filter((instruction) => instruction.trim().length > 0)
+      .join("；");
+  }
+  return Array.from(merged.values());
 }

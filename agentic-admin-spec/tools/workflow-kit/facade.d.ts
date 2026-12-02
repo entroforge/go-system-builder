@@ -78,9 +78,48 @@ declare interface ArtifactOptions {
   primary?: boolean;
 }
 
+declare interface ArtifactFileOptions extends ArtifactOptions {
+  contentType?: string;
+}
+
+declare interface ArtifactField {
+  field: string;
+  label?: string;
+  unit?: string;
+}
+
+declare interface ChartSpec extends ArtifactOptions {
+  type?: "line" | "bar" | "scatter";
+  x: ArtifactField;
+  y: ArtifactField | ArtifactField[];
+  scale?: "linear" | "log";
+  baseline?: ArtifactField;
+}
+
+declare interface TableSpec extends ArtifactOptions {
+  columns: ArtifactField[];
+  key?: string;
+}
+
+declare interface MetricsSpec extends ArtifactOptions {
+  metrics: ArtifactField[];
+}
+
+declare interface BoardSpec extends ArtifactOptions {
+  key: string;
+  status: string;
+  columns: string[];
+  cardTitle?: string;
+  detail?: ArtifactField[];
+}
+
 declare const artifact: {
-  file(id: string, path: string, opts?: ArtifactOptions): Promise<ArtifactRef>;
+  file(id: string, path: string, opts?: ArtifactFileOptions): Promise<ArtifactRef>;
   markdown(id: string, content: string, opts?: ArtifactOptions): Promise<ArtifactRef>;
+  chart(id: string, spec: ChartSpec): void;
+  table(id: string, spec: TableSpec): void;
+  metrics(id: string, spec: MetricsSpec): void;
+  board(id: string, spec: BoardSpec): void;
 };
 
 declare function hole<T>(name: string, prompt?: string): Promise<T>;

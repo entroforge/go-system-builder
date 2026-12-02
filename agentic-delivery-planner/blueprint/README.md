@@ -4,13 +4,9 @@
 
 ## 在总体系中的位置
 
-- **上游输入**：
-  - 自由沉淀的 `docs/00-charter/` 与 `docs/01-foundation/`（系统定界、技术架构与共享契约，不强绑前置 workflow）；
-  - 独立的 `agentic-ui-system` 产出（`ui-system-manifest.json` + `component-catalog.json`）；
-  - 一个或多个子系统专精工作流产出（如 `agentic-admin-spec` 产出的 `docs/02-subsystems/<id>/` 与 `subsystems/<id>.manifest.json`）。
+- **上游输入**：先读项目根目录 `ASSETS.md`，再打开表上已有的目录。表是空的，或没有这次要排期的行，就退回产出那些资产的工作流。
 - **下游出口**：
-  - `docs/03-delivery-plan/roadmap.md` 与 `docs/03-delivery-plan/issues-plan.json`（含回写后的 `external_issue_ref`）；
-  - `docs/handoff/delivery-plan-manifest.json`（经独立核对签发）；
+  - 在 `ASSETS.md` 上为本次写出的计划目录登记一行（含 `roadmap.md` 与 `issues-plan.json`）；
   - 目标托管平台（GitHub / GitLab / Gitea 等）上已幂等创建的真实 Milestone 与 Issues。
 
 ## 文档目录
@@ -24,5 +20,5 @@
 
 ## 维护边界
 
-- 本工作流**绝不修改** `docs/01-foundation/` 或 `docs/02-subsystems/` 的设计正文；发现跨子系统冲突时，仅产出 `consistency-report.json` 并阻断提单，交回对应设计方修订。
+- 本工作流不修改看板上其他资产的目录；发现跨子系统冲突时，仅产出 `consistency-report.json` 并阻断提单，交回对应设计方修订。
 - 本工作流**不绑定**特定代码托管厂商 API；平台差异完全隔离在 `issue-publisher` 执行层（通过 `gh` / `glab` / API 探索或可选平台操作 Skill 完成）。

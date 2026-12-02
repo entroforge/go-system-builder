@@ -6,11 +6,11 @@
 | --- | --- |
 | **工作流标识** | `delivery-planner` |
 | **运行模式** | `mode: "plan_only" \| "plan_and_publish"`（默认 `plan_and_publish`，支持先演练规划再择机提单） |
-| **目的** | 完成只读跨子系统一致性审计（C1–C8）、按曳光弹与 SPIDR 原则拆解平台无关的 `issues-plan.json`、确定性计算就绪前沿与关键路径、经人工确认后幂等提起至目标托管平台，并签发 `delivery-plan-manifest.json` |
-| **输入** | `docs/00-charter/`、`docs/01-foundation/`、`docs/handoff/ui-system-manifest.json`（适用时）、`docs/handoff/subsystems/*.manifest.json`、可选既有 `docs/03-delivery-plan/issues-plan.json` |
-| **输出** | `docs/03-delivery-plan/consistency-report.json`、`docs/03-delivery-plan/roadmap.md`、`docs/03-delivery-plan/issues-plan.json`、`docs/handoff/delivery-plan-manifest.json`、目标平台已创建的真实 Milestone 与 Issues |
+| **目的** | 完成只读跨子系统一致性审计（C1–C8）、按曳光弹与 SPIDR 原则拆解平台无关的 `issues-plan.json`、确定性计算就绪前沿与关键路径、经人工确认后幂等提起至目标托管平台，并在资产看板登记`delivery-plan` |
+| **输入** | 项目根目录 `ASSETS.md` 上已经登记的目录；可选既有 `docs/03-delivery-plan/issues-plan.json` |
+| **输出** | `docs/03-delivery-plan/consistency-report.json`、`docs/03-delivery-plan/roadmap.md`、`docs/03-delivery-plan/issues-plan.json`、资产看板上的`delivery-plan`一行、目标平台已创建的真实 Milestone 与 Issues |
 | **覆盖关注点** | `S4`（跨子系统落地排期、Steel Thread 与 Issue DAG）、`S5`（跨子系统一致性审计与就绪签发） |
-| **完成条件（`done_when`）** | C1–C8 跨子系统审计零未决 `BLOCKER`；Gate 1~2 确定性门禁通过；独立 `plan-reviewer` 通过；人工经 `Escalation` 批准排期、关键路径与 Issue 清单；若 `mode = plan_and_publish`，全部目标 Issue 已幂等同步并回写 `external_issue_ref` 且通过 Gate 3 |
+| **完成条件（`done_when`）** | C1–C8 跨子系统审计零未决 `BLOCKER`；Gate 1~2 确定性门禁通过；独立 `plan-reviewer` 通过；人工经 `Escalation` 批准排期、关键路径与 Issue 清单；若 `mode = plan_and_publish`，全部目标 Issue 已幂等同步并回写 `external_issue_ref`；收尾由脚本调用 `tools/asset_board.py register` 登记本次计划目录并通过 Gate 3。未登记则本工作流未完成，下游不搜索仓库 |
 
 ---
 
@@ -18,7 +18,7 @@
 
 ```mermaid
 flowchart TB
-    P0["Phase 0: Preflight & 输入盘点<br/>(world.run: Gate 0 检查上游 Manifest 与 docs 存在性)"] --> P1
+    P0["Phase 0: Preflight & 输入盘点<br/>(world.run: Gate 0 检查资产看板与目录存在性)"] --> P1
 
     P1["Phase 1: 只读跨子系统一致性审计 (C1–C8)<br/>(cross-subsystem-auditor → consistency-report.json)"] --> CHK1{"存在 BLOCKER 冲突?"}
     CHK1 -->|"是"| STOP1["阻断返回 blocked<br/>输出冲突清单与建议 DCR / Component Request"]
@@ -35,7 +35,7 @@ flowchart TB
 
     SPLIT -->|"plan_only"| P6
     SPLIT -->|"plan_and_publish"| P5["Phase 5: 平台无关幂等提单<br/>(issue-publisher: 按拓扑序先查 plan_key → 创建/更新 → 逐条回写 external_issue_ref)"]
-    P5 --> P6["Phase 6: 终态核对与发布 Manifest<br/>(world.run: Gate 3 → delivery-plan-manifest.json)"]
+    P5 --> P6["Phase 6: 登记交付计划并核对提单映射<br/>(登记资产看板一行，再跑 Gate 3)"]
 ```
 
 ### 关键编排约束
@@ -91,10 +91,10 @@ flowchart TB
 
 | 门禁 | 执行时机 | 确定性检查内容 |
 | --- | --- | --- |
-| **Gate 0：输入完备尺** | Phase 0 | 校验纳入本次排期的全部 `subsystems/<id>.manifest.json` 存在、状态为 `ready_for_assembly`，且引用的 `docs_root` 真实存在 |
+| **Gate 0：输入完备尺** | Phase 0 | 校验 `ASSETS.md` 能读出三列表格；已经登记的每一行，目录真实存在；若本次点名了子系统，看板上有 `asset` 与之相同的一行。不要求特定目录前缀 |
 | **Gate 1：DAG、锚点与粒度硬尺** | Phase 3 | 1. 校验 `issues-plan.json` 符合 Schema；<br>2. 拓扑排序校验 `depends_on` 严格无环且引用目标均存在，并输出 **`ready_frontier`** 与 **`critical_path`**；<br>3. **物理检查每一条 `docs_anchors`**：文件必须存在；若带 `#anchor`，校验目标 Markdown 存在对应标题或明确锚点；<br>4. **曳光弹与 AI 认知负载检查**：每个新子系统首波必须含 `steel_thread` 切片；拦截无 `split_waiver_reason` 的 `L/XL` 大单；校验每条 Issue 的 `acceptance_criteria`（含 `verify_type`）与 `verification_commands` 非空 |
 | **Gate 2：并发写路径冲突尺** | Phase 3 | 计算同 Milestone 内不存在偏序依赖（可并发执行）的所有 Issue 对，检查其 `write_paths` 是否存在目录前缀重叠，并拒绝 `.` / `*` 等全仓通配符；发现重叠立即报错并列出冲突对 |
-| **Gate 3：提单映射与 Manifest 尺** | Phase 6 | `plan_and_publish` 模式下校验本次波次全部 Issue 均已回写非空 `external_issue_ref`（无遗漏、无重复编号）；校验 `delivery-plan-manifest.json` 版本链、独立审查与 `ready_frontier` 摘要完整 |
+| **Gate 3：提单映射尺** | Phase 6 | 本工作流写出的计划目录已在 `ASSETS.md` 上有一行，目录内有 `issues-plan.json` 与 `roadmap.md`；`plan_and_publish` 模式下每条 Issue 都回写了不重复的 `external_issue_ref`。资产标识由登记时决定 |
 
 ---
 
@@ -102,7 +102,7 @@ flowchart TB
 
 | 里程碑 | 交付目标 | 验收标准 |
 | --- | --- | --- |
-| **M0：契约定义** | 编写 `AGENTS.md` 与 3 份 Schema（`consistency-report`、`issues-plan`、`delivery-plan-manifest`） | Schema 自测通过，样例 JSON 校验无误 |
+| **M0：契约定义** | 编写 `AGENTS.md` 与 2 份 Schema（`consistency-report`、`issues-plan`）。资产看板不另建 Schema | 两份 Schema 自测通过；看板按三列登记即可 |
 | **M1：确定性门禁与调度计算脚本** | 实现 `scripts/validate_delivery_plan.py`（Gate 0~3：DAG 环检测、`ready_frontier` 与关键路径计算、Markdown 锚点校验、SPIDR 粒度拦截、写路径前缀冲突检测）及单元测试 | `python3 scripts/test_delivery_gates.py -v` 全绿，准确拦截环依赖、失效锚点、未拆分大单与写冲突 |
 | **M2：ZCode 工作流与角色** | 编写 4 个 `.zcode/agents/*.md` 与 `tools/workflow-kit/` 内联构建 `delivery-planner.dwf.ts` | `build.py --check` 零漂移；`plan_only` 模式端到端跑通并输出关键路径与就绪前沿 |
 | **M3：真实平台幂等提单验收** | 在真实 GitHub 或 GitLab 测试仓库执行一次 `plan_and_publish`，并在中途模拟中断后重跑验证幂等性 | 全部 Milestone/Issues 准确建单、正文锚点正确、重跑零重复建单且 `external_issue_ref` 100% 回写 |

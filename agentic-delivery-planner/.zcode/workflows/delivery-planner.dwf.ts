@@ -4,7 +4,7 @@ whenToUse: 当一个或多个子系统完成整体设计（ready_for_assembly）
 args:
   projectRoot:
     type: string
-    description: 目标项目根目录路径（包含 docs/02-subsystems/ 与 docs/handoff/）
+    description: 目标项目根目录路径（包含 ASSETS.md 与 docs/）
     default: .
   subsystems:
     type: string
@@ -153,7 +153,7 @@ const consistencyReportPath = `${planDir}/consistency-report.json`;
 const roadmapPath = `${planDir}/roadmap.md`;
 const issuesPlanPath = `${planDir}/issues-plan.json`;
 const scheduleOutPath = `${planDir}/computed-schedule.json`;
-const manifestPath = `${projectRoot}/docs/handoff/delivery-plan-manifest.json`;
+const assetBoardPath = `${projectRoot}/ASSETS.md`;
 
 async function loadPersona(role: string): Promise<string> {
   const raw = await files.read(`.zcode/agents/${role}.md`);
@@ -170,7 +170,7 @@ const gate0 = await world.run(
   buildGateArgs("0", projectRoot, { subsystems: subsystems || undefined }),
 );
 if (gate0.exitCode !== 0) {
-  throw new Error(`Gate 0 上游子系统 Manifest 检查未通过：\n${gate0.stdout}\n${gate0.stderr}`);
+  throw new Error(`Gate 0 资产看板检查未通过：\n${gate0.stdout}\n${gate0.stderr}`);
 }
 report({ phase: "Phase 0", status: "PASS", projectRoot, subsystems: subsystems || "ALL" });
 
@@ -187,15 +187,14 @@ const auditVerdict = await auditor.ask<ConsistencyVerdict>(
   formatAssignment({
     id: `AUDIT-C1C8-${planVersion}`,
     role: "cross-subsystem-auditor",
-    responsibility: `以严格只读视角对 ${projectRoot} 中纳入排期的子系统（${subsystems || "全部 ready_for_assembly 子系统"}）执行 C1–C8 跨子系统一致性审计，将报告写入 ${consistencyReportPath}（auditor_assignment="${auditorAssignment}"）。`,
+    responsibility: `先读 ${assetBoardPath}，再只读打开其中登记的目录，对 ${projectRoot} 里纳入排期的子系统（${subsystems || "看板上的全部子系统规格"}）执行 C1–C8 跨子系统一致性审计，将报告写入 ${consistencyReportPath}（auditor_assignment="${auditorAssignment}"）。`,
     inputs: [
       "blueprint/00-总纲与跨子系统收口规范.md",
       "schemas/consistency-report.schema.json",
-      `${projectRoot}/docs/handoff/subsystems/`,
-      `${projectRoot}/docs/01-foundation/`,
+      assetBoardPath,
     ],
     outputs: [consistencyReportPath],
-    forbidden: ["严格只读：严禁修改 docs/00-charter/、docs/01-foundation/ 或 docs/02-subsystems/"],
+    forbidden: ["严格只读：只写一致性报告，不修改看板上其他资产的目录"],
     doneWhen: ["consistency-report.json 符合 schema 且返回结构化审计结论"],
   }),
 );
@@ -378,33 +377,32 @@ if (mode === "plan_and_publish") {
 }
 
 // ===========================================================================
-// Phase 6: 终态核对与发布 Manifest (Gate 3)
+// Phase 6: 登记交付计划并核对提单映射 (Gate 3)
 // ===========================================================================
-phase("Phase 6: 终态核对与发布 Manifest");
+phase("Phase 6: 登记交付计划并核对提单映射");
 
-await planner.ask(
-  formatAssignment({
-    id: `MANIFEST-${planVersion}`,
-    role: "delivery-planner-architect",
-    responsibility: `汇总本次审计、审查、调度计算与提单结果，写出符合 schemas/delivery-plan-manifest.schema.json 的 ${manifestPath}（version="${planVersion}"，mode="${mode}"，consistency_review.auditor_assignment="${auditorAssignment}"，plan_review.reviewer_assignment="${reviewerAssignment}"）。`,
-    inputs: [
-      "schemas/delivery-plan-manifest.schema.json",
-      consistencyReportPath,
-      issuesPlanPath,
-      scheduleOutPath,
-    ],
-    outputs: [manifestPath],
-    forbidden: ["严禁篡改审查者 Assignment 名称或虚构 external_issue_ref"],
-    doneWhen: ["delivery-plan-manifest.json 通过 Gate 3 校验"],
-  }),
-);
+const registered = await world.run("python3", [
+  "../tools/asset_board.py",
+  "register",
+  "--project-root",
+  projectRoot,
+  "--asset",
+  "delivery-plan",
+  "--summary",
+  "Issues, dependencies, and acceptance for this wave",
+  "--path",
+  "docs/03-delivery-plan/",
+]);
+if (registered.exitCode !== 0) {
+  throw new Error(`登记交付计划失败：\n${registered.stdout}\n${registered.stderr}`);
+}
 
 const gate3 = await world.run(
   "python3",
   buildGateArgs("3", projectRoot, { mode }),
 );
 if (gate3.exitCode !== 0) {
-  throw new Error(`Gate 3 终态 Manifest 与提单映射校验失败：\n${gate3.stdout}\n${gate3.stderr}`);
+  throw new Error(`Gate 3 交付计划登记与提单映射校验失败：\n${gate3.stdout}\n${gate3.stderr}`);
 }
 
 await artifact.file("issues-plan", issuesPlanPath, {
@@ -415,10 +413,10 @@ await artifact.file("issues-plan", issuesPlanPath, {
 await artifact.file("roadmap", roadmapPath, {
   title: `演进波次路线图 (v${planVersion})`,
 });
-await artifact.file("delivery-manifest", manifestPath, {
-  title: `Delivery Plan Manifest (v${planVersion})`,
+await artifact.file("asset-board", assetBoardPath, {
+  title: "项目资产看板",
 });
-report({ phase: "Phase 6", status: "READY", mode, manifestPath });
+report({ phase: "Phase 6", status: "READY", mode, assetBoardPath });
 
 return {
   status: "ready",
@@ -426,6 +424,6 @@ return {
   planVersion,
   issuesPlanPath,
   roadmapPath,
-  manifestPath,
+  assetBoardPath,
   publishSummary,
 };

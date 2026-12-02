@@ -20,6 +20,7 @@ from validate_gates import (
     validate_gate_1c,
     validate_gate_3,
     validate_gate_4,
+    validate_task_dag,
 )
 
 
@@ -27,6 +28,7 @@ VALID_SCOPE = {
     "moduleId": "03A-L1a-catalog",
     "moduleName": "L1-a 商品模块",
     "stage": "L1-a",
+    "programBaselineVersion": "1",
     "walkingSkeleton": {
         "backboneSteps": ["创建商品与SKU", "上架售卖", "下单扣减库存"],
         "minimalSliceGoal": "跑通第一笔真实商品上架与原子扣库存闭环",
@@ -243,6 +245,24 @@ class GateValidatorTests(unittest.TestCase):
         errs = validate_gate_0(cyclic)
         self.assertTrue(any("零环尺失败" in e for e in errs))
 
+    def test_gate_0_rejects_unknown_dependency_and_nonmax_core(self) -> None:
+        unknown_dep = copy.deepcopy(VALID_SCOPE)
+        unknown_dep["entitiesDependencyGraph"][1]["dependsOn"] = ["Ghost"]
+        errs = validate_gate_0(unknown_dep)
+        self.assertTrue(any("未知依赖" in e for e in errs))
+
+        nonmax_core = copy.deepcopy(VALID_SCOPE)
+        nonmax_core["entitiesDependencyGraph"].extend(
+            [
+                {"entity": "Customer", "dependsOn": [], "closureLevel": 2, "isCoreKernel": False},
+                {"entity": "Invoice", "dependsOn": ["Customer"], "closureLevel": 2, "isCoreKernel": False},
+                {"entity": "CreditNote", "dependsOn": ["Customer"], "closureLevel": 2, "isCoreKernel": False},
+                {"entity": "OrderLine", "dependsOn": ["Order", "Invoice"], "closureLevel": 3, "isCoreKernel": False},
+            ]
+        )
+        errs = validate_gate_0(nonmax_core)
+        self.assertTrue(any("入度最高" in e for e in errs))
+
     def test_gate_1a_valid_and_missing_l2(self) -> None:
         self.assertEqual(validate_gate_1a(VALID_ORCA), [])
 
@@ -261,6 +281,28 @@ class GateValidatorTests(unittest.TestCase):
         errs, _ = validate_gate_1b(missing_slice, orca_data=VALID_ORCA)
         self.assertTrue(any("异常四维穷举尺失败" in e for e in errs))
 
+    def test_gate_1b_rejects_open_and_unresolved_questions(self) -> None:
+        open_q = copy.deepcopy(VALID_FLOW)
+        open_q["exampleMapping"][0]["questions"] = [
+            {"id": "Q-open", "question": "退款阈值未定", "status": "OPEN"}
+        ]
+        errs, open_qs = validate_gate_1b(open_q, orca_data=VALID_ORCA)
+        self.assertTrue(any("OPEN" in e for e in errs))
+        self.assertEqual(len(open_qs), 1)
+
+        resolved_without_text = copy.deepcopy(VALID_FLOW)
+        resolved_without_text["exampleMapping"][0]["questions"] = [
+            {"id": "Q-resolved", "question": "退款阈值未定", "status": "RESOLVED", "resolution": None}
+        ]
+        errs, _ = validate_gate_1b(resolved_without_text, orca_data=VALID_ORCA)
+        self.assertTrue(any("resolution" in e for e in errs))
+
+    def test_gate_1b_requires_orthogonal_group(self) -> None:
+        bad = copy.deepcopy(VALID_FLOW)
+        bad["states"][1].pop("orthogonalGroup")
+        errs, _ = validate_gate_1b(bad, orca_data=VALID_ORCA)
+        self.assertTrue(any("orthogonalGroup" in e for e in errs))
+
     def test_gate_1c_valid_and_subobject_in_nav(self) -> None:
         self.assertEqual(validate_gate_1c(VALID_UX, orca_data=VALID_ORCA), [])
 
@@ -269,6 +311,12 @@ class GateValidatorTests(unittest.TestCase):
         errs = validate_gate_1c(bad_nav, orca_data=VALID_ORCA)
         self.assertTrue(any("全局导航铁律失败" in e for e in errs))
 
+    def test_gate_1c_enforces_schema_required_fields(self) -> None:
+        bad = copy.deepcopy(VALID_UX)
+        bad["pages"][0].pop("title")
+        errs = validate_gate_1c(bad, orca_data=VALID_ORCA)
+        self.assertTrue(any("title" in e for e in errs))
+
     def test_gate_3_audit_report(self) -> None:
         self.assertEqual(validate_gate_3(VALID_AUDIT), [])
 
@@ -276,6 +324,12 @@ class GateValidatorTests(unittest.TestCase):
         bad["checklistResults"][0]["status"] = "FAIL"
         errs = validate_gate_3(bad)
         self.assertTrue(any("审计结论矛盾" in e for e in errs))
+
+    def test_gate_3_requires_evidence(self) -> None:
+        bad = copy.deepcopy(VALID_AUDIT)
+        bad["checklistResults"][0].pop("evidence")
+        errs = validate_gate_3(bad)
+        self.assertTrue(any("evidence" in e for e in errs))
 
     def test_gate_4_prototype_and_seed_data(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -286,9 +340,26 @@ class GateValidatorTests(unittest.TestCase):
                 encoding="utf-8",
             )
             (proto_dir / "index.html").write_text(
-                "<div>Harness: emptyFirstUse emptyNoMatch loading 409</div>", encoding="utf-8"
+                "<div>Harness: ideal emptyFirstUse emptyNoMatch loading error conflict409</div>",
+                encoding="utf-8",
             )
             self.assertEqual(validate_gate_4(Path(tmp)), [])
+
+    def test_gate_4_rejects_incomplete_harness(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proto_dir = Path(tmp) / "prototype"
+            proto_dir.mkdir(parents=True)
+            (proto_dir / "seed-data.json").write_text(
+                json.dumps({"samples": {"normal": [1], "overflow": [1], "derivedState": [1], "maskedPii": [1]}}),
+                encoding="utf-8",
+            )
+            (proto_dir / "index.html").write_text(
+                "<div>Harness: emptyFirstUse emptyNoMatch loading 409</div>", encoding="utf-8"
+            )
+            errs = validate_gate_4(Path(tmp))
+            self.assertTrue(any("ideal" in e for e in errs))
+            self.assertTrue(any("error" in e for e in errs))
+            self.assertTrue(any("conflict409" in e for e in errs))
 
     def test_design_manifest_and_s4_task_dag(self) -> None:
         self.assertEqual(validate_design_manifest(VALID_DESIGN_MANIFEST), [])
@@ -302,6 +373,13 @@ class GateValidatorTests(unittest.TestCase):
         no_wpaths["tasks"][0]["write_paths"] = []
         errs = validate_design_manifest(no_wpaths)
         self.assertTrue(any("write_paths" in e for e in errs))
+
+    def test_task_dag_standalone_validation(self) -> None:
+        self.assertEqual(validate_task_dag({"tasks": VALID_DESIGN_MANIFEST["tasks"]}), [])
+        cyclic = {"tasks": copy.deepcopy(VALID_DESIGN_MANIFEST["tasks"])}
+        cyclic["tasks"][0]["depends_on"] = ["TASK-001-API"]
+        errs = validate_task_dag(cyclic)
+        self.assertTrue(any("S4 TASK DAG 零环校验失败" in e for e in errs))
 
     def test_dcr_validation(self) -> None:
         valid_mod_dcr = {
@@ -321,6 +399,12 @@ class GateValidatorTests(unittest.TestCase):
             "status": "open",
         }
         self.assertEqual(validate_dcr(valid_mod_dcr), [])
+        self.assertEqual(validate_dcr(valid_mod_dcr, expected_target="module", expected_module_id="03A-L1a-catalog"), [])
+
+        wrong_target = validate_dcr(valid_mod_dcr, expected_target="program")
+        self.assertTrue(any("target" in error for error in wrong_target))
+        wrong_module = validate_dcr(valid_mod_dcr, expected_module_id="other-module")
+        self.assertTrue(any("impacted_module_ids" in error for error in wrong_module))
 
         bad_prog_dcr = copy.deepcopy(valid_mod_dcr)
         bad_prog_dcr["target"] = "program"
@@ -335,7 +419,18 @@ class GateValidatorTests(unittest.TestCase):
             (mod / "01B-flow.json").write_text(json.dumps(VALID_FLOW), encoding="utf-8")
             (mod / "01C-ux.json").write_text(json.dumps(VALID_UX), encoding="utf-8")
             (mod / "audit-report.json").write_text(json.dumps(VALID_AUDIT), encoding="utf-8")
-            (mod / "design-manifest.json").write_text(json.dumps(VALID_DESIGN_MANIFEST), encoding="utf-8")
+            (mod / "SPEC.md").write_text("# Spec\n\n完整规格与 TASK DAG。\n", encoding="utf-8")
+            (mod / "REVIEW.md").write_text(
+                "# Review\n\nreviewer_assignment: 审计-r1·03A-L1a-catalog\nfresh_final_reviewer_assignment: 终审·03A-L1a-catalog\nstatus: PASS\n",
+                encoding="utf-8",
+            )
+            (mod / "task-dag.json").write_text(
+                json.dumps({"tasks": VALID_DESIGN_MANIFEST["tasks"]}), encoding="utf-8"
+            )
+            (mod / "ASSETS.md").write_text(
+                "| asset | summary | path |\n| --- | --- | --- |\n| catalog | 商品模块 | `modules/03A-L1a-catalog/` |\n",
+                encoding="utf-8",
+            )
 
             res_ready = compute_readiness_stage1(mod, change_class="B", expected_program_baseline="1")
             self.assertEqual(res_ready["status"], "ready")
@@ -368,6 +463,79 @@ class GateValidatorTests(unittest.TestCase):
             (mod / "change-brief.json").write_text(json.dumps(cb), encoding="utf-8")
             res_a = compute_readiness_stage1(mod, change_class="A", expected_program_baseline="1")
             self.assertEqual(res_a["status"], "ready")
+
+    def test_readiness_requires_spec_review_task_dag_and_asset_row(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            mod = Path(tmp)
+            (mod / "00-scope.json").write_text(json.dumps(VALID_SCOPE), encoding="utf-8")
+            (mod / "01A-orca.json").write_text(json.dumps(VALID_ORCA), encoding="utf-8")
+            (mod / "01B-flow.json").write_text(json.dumps(VALID_FLOW), encoding="utf-8")
+            (mod / "01C-ux.json").write_text(json.dumps(VALID_UX), encoding="utf-8")
+            (mod / "audit-report.json").write_text(json.dumps(VALID_AUDIT), encoding="utf-8")
+            (mod / "task-dag.json").write_text(
+                json.dumps({"tasks": VALID_DESIGN_MANIFEST["tasks"]}), encoding="utf-8"
+            )
+
+            res = compute_readiness_stage1(mod, change_class="B")
+            self.assertEqual(res["status"], "not_ready")
+            joined = "\n".join(res["blockers"])
+            self.assertIn("SPEC.md", joined)
+            self.assertIn("REVIEW.md", joined)
+            self.assertIn("ASSETS.md", joined)
+
+    def test_readiness_respects_selective_routing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            mod = Path(tmp)
+            scope = copy.deepcopy(VALID_SCOPE)
+            scope["subScenarioRouting"] = [
+                {"subScenario": "对象与交互", "routes": ["01A", "01C"], "rationale": "无强流程"}
+            ]
+            (mod / "00-scope.json").write_text(json.dumps(scope), encoding="utf-8")
+            (mod / "01A-orca.json").write_text(json.dumps(VALID_ORCA), encoding="utf-8")
+            (mod / "01C-ux.json").write_text(json.dumps(VALID_UX), encoding="utf-8")
+            (mod / "audit-report.json").write_text(json.dumps(VALID_AUDIT), encoding="utf-8")
+            (mod / "SPEC.md").write_text("# Spec\n\n## TASK DAG\n", encoding="utf-8")
+            (mod / "REVIEW.md").write_text(
+                "reviewer_assignment: audit\nfresh_final_reviewer_assignment: fresh\nstatus: PASS\n",
+                encoding="utf-8",
+            )
+            (mod / "task-dag.json").write_text(
+                json.dumps({"tasks": VALID_DESIGN_MANIFEST["tasks"]}), encoding="utf-8"
+            )
+            (mod / "ASSETS.md").write_text(
+                "| asset | summary | path |\n| --- | --- | --- |\n| catalog | 商品模块 | `modules/03A-L1a-catalog/` |\n",
+                encoding="utf-8",
+            )
+
+            res = compute_readiness_stage1(mod, change_class="B")
+            self.assertEqual(res["status"], "ready")
+            self.assertFalse(any("01B-flow.json" in b for b in res["blockers"]))
+
+    def test_change_brief_draft_is_not_ready(self) -> None:
+        cb = {
+            "schema_version": "1.0",
+            "workflow_version": "2",
+            "id": "CB-DRAFT",
+            "change_class": "A",
+            "goal": "probe",
+            "reason": "probe",
+            "referenced_module_ids": ["m"],
+            "referenced_contracts": ["c"],
+            "impacted_areas": ["a"],
+            "write_paths": ["p"],
+            "verification": ["v"],
+            "risks": ["需升级为 Class B/C"],
+            "rollback": "revert",
+            "classification_review": {"status": "confirmed", "reviewer_assignment": "reviewer"},
+            "program_manifest": {"path": "pm", "baseline_version": "1"},
+            "status": "draft",
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            mod = Path(tmp)
+            (mod / "change-brief.json").write_text(json.dumps(cb), encoding="utf-8")
+            res = compute_readiness_stage1(mod, change_class="A", expected_program_baseline="1")
+            self.assertEqual(res["status"], "not_ready")
+            self.assertTrue(any("draft" in b for b in res["blockers"]))
 
 
 if __name__ == "__main__":

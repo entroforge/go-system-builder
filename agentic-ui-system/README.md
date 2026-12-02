@@ -6,7 +6,7 @@
 
 它同时承担两项职责：
 1. **前置准备（`mode = bootstrap`）**：在业务需求开发启动前，按 **MVB 三阶切片（`mvb` / `standard` / `scale`）** 独立完成 U1 设计宪法与概念转化、U2 多维语义 Design Tokens 建模与编译、视觉样板确认（含去色明度与遮标家族感核验），以及首批核心基础组件库的构建、破坏性内容灌测与无障碍验证。
-2. **循环迭代（`mode = iterate`）**：在后续原型推导或业务开发过程中收到 `component-request.json`（DCR）或高频 `Exception（例外探针）` 转正信号时，以增量模式独立运行，通过自动化 API / Token 兼容性比对、破坏性渲染与无障碍门禁验证后发布新版 `ui-system-manifest.json`。
+2. **循环迭代（`mode = iterate`）**：下游在组件库目录留下一份组件缺口短说明，或例外记录达到转正次数时，以增量模式独立运行。比对通过后仍更新 `ASSETS.md` 上的 `ui-spec` 和 `component-library` 两行，目录不变。
 
 ## 仓库目标结构
 
@@ -22,7 +22,7 @@ agentic-ui-system/
 │   ├── 03-U3Vue3组件架构与表面体验规范.md             # U3：五层组件谱系、表面三级衰减、五态反黑产与破坏性灌测
 │   ├── 04-U4治理演化与资产台账规范.md                 # U4：四态状态机、3 行例外探针、L/E 证据分级与六维回流
 │   └── 05-ZCode动态工作流与门禁规范.md                # .dwf.ts 编排、8 类子智能体、Gate 0~5、Manifest 与 M0–M3 路线
-├── schemas/                                         # （后续落地）JSON Schema 契约（constitution / tokens / spec / catalog / exception / manifest / request）
+├── schemas/                                         # （后续落地）规范目录内部使用的结构约定；不对资产看板做 JSON 校验
 ├── scripts/                                         # （后续落地）零依赖确定性门禁校验器（Gate 0~5）与 Token 编译器
 ├── tools/workflow-kit/                              # （后续落地）纯 TS 路由/Diff 核心与 .dwf.ts 内联构建器
 └── .zcode/

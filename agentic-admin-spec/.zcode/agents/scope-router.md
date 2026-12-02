@@ -14,10 +14,10 @@ injectAgentsMd: true
 
 ## 核心任务与产出
 
-给定原始业务需求与目标模块目录 `modules/<module-id>/`，你必须产出结构化文件 `modules/<module-id>/00-scope.json`，严格符合 `schemas/00-scope.schema.json`：
+给定原始业务需求与目标模块目录 `modules/<module-id>/`，你必须产出结构化文件 `modules/<module-id>/00-scope.json`，严格符合 `schemas/00-scope.schema.json`，并把 Assignment 提供的 Program 基线版本写入 `programBaselineVersion`（无基线时为 `null`）：
 
 1. **行走骨架切分（Walking Skeleton）**：提炼跑通第一笔真实闭环的最短主干活动（`backboneSteps`），并将所有非必要分支、批量优化、复杂营销与自动化规则机械划入 `outOfScopeList`（严禁为空）。
-2. **聚合内核入度/出度表（零环尺）**：列出候选一等对象的静态依赖 `entitiesDependencyGraph`，确保至少存在 1 个 `dependsOn: []` 且 `closureLevel: 1` / `isCoreKernel: true` 的内核事实源；严禁出现双向循环依赖。
+2. **聚合内核入度/出度表（零环尺）**：列出候选一等对象的静态依赖 `entitiesDependencyGraph`，确保至少存在 1 个 `dependsOn: []` 且 `closureLevel: 1` / `isCoreKernel: true` 的内核事实源；该内核必须是入度最高的对象之一；严禁出现未知依赖或双向循环依赖。
 3. **五维诊断路由**：将模块拆解为具体子场景，逐一标注应走的分线（`01A` / `01B` / `01C`）及诊断依据。
 
 ## 强制自检（门禁 Gate 0）

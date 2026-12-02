@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Zero-dependency deterministic gate validator & DAG scheduler for agentic-delivery-planner.
+"""Deterministic gate validator & DAG scheduler for agentic-delivery-planner.
 
 Gates:
-  - Gate 0: Upstream subsystem manifests exist, status=ready_for_assembly, docs_root exists
+  - Gate 0: ASSETS.md is a three-column table; each registered directory exists; a named subsystem matches an asset id
   - Gate 1: issues-plan.json structure, DAG cycle detection, ready_frontier & critical_path,
             physical docs_anchors check (file + markdown heading/anchor), Steel Thread rule,
             SPIDR size cap (L/XL requires split_waiver_reason), Risk-Difficulty consistency
   - Gate 2: Concurrent write_paths prefix conflict detection within same milestone & wildcard ban
-  - Gate 3: delivery-plan-manifest.json integrity & (in plan_and_publish mode) external_issue_ref completeness
+  - Gate 3: this run's plan directory has a row on ASSETS.md; plan_and_publish requires external_issue_ref
 
 Usage:
     python3 scripts/validate_delivery_plan.py --gate all --project-root /path/to/repo --mode plan_only
@@ -22,6 +22,17 @@ import sys
 from collections import defaultdict, deque
 from pathlib import Path
 from typing import Any
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+from tools.asset_board import (  # noqa: E402
+    AssetRow,
+    load_asset_board,
+    normalize_rel_path,
+    upsert_asset,
+)
 
 
 VALID_SLICE_TYPES = {
@@ -185,40 +196,27 @@ def compute_dag_schedule(issues: list[dict[str, Any]]) -> tuple[list[str], list[
     return topo_order, ready_frontier, critical_path, []
 
 
+def _row_matches_subsystem(row: AssetRow, subsystem_id: str) -> bool:
+    return row.name == subsystem_id
+
+
 def validate_gate_0(project_root: Path, subsystems_filter: list[str] | None = None) -> list[str]:
     errors: list[str] = []
-    sub_dir = project_root / "docs" / "handoff" / "subsystems"
-    if not sub_dir.is_dir():
-        return [f"[Gate 0] 缺少子系统 Manifest 目录: {sub_dir}"]
+    rows, parse_errors = load_asset_board(project_root)
+    if parse_errors:
+        return [f"[Gate 0] {item}" for item in parse_errors]
+    if not rows:
+        return ["[Gate 0] ASSETS.md 还是空表，这次运行没有可读取的资产"]
 
-    manifests = sorted(sub_dir.glob("*.manifest.json"))
-    if not manifests:
-        return [f"[Gate 0] {sub_dir} 下未找到任何 *.manifest.json"]
-
-    found_ids: set[str] = set()
-    for mf in manifests:
-        data, err = _load_json(mf)
-        if err or not isinstance(data, dict):
-            errors.append(f"[Gate 0] {err or 'Manifest 格式非法'}")
-            continue
-        sub_id = str(data.get("subsystem_id", "")).strip()
-        if not sub_id:
-            errors.append(f"[Gate 0] {mf.name} 缺少 subsystem_id")
-            continue
-        found_ids.add(sub_id)
-        if subsystems_filter and sub_id not in subsystems_filter:
-            continue
-        status = data.get("status")
-        if status != "ready_for_assembly":
-            errors.append(f"[Gate 0] 子系统 {sub_id} 状态为 '{status}'，必须为 'ready_for_assembly'")
-        docs_root = str(data.get("docs_root", "")).strip()
-        if not docs_root or not (project_root / docs_root).exists():
-            errors.append(f"[Gate 0] 子系统 {sub_id} 引用的 docs_root 不存在: {docs_root}")
+    for row in rows:
+        location = project_root / row.path
+        if not location.is_dir():
+            errors.append(f"[Gate 0] 资产「{row.name}」的目录不存在: {row.path}/")
 
     if subsystems_filter:
-        missing = sorted(set(subsystems_filter) - found_ids)
-        if missing:
-            errors.append(f"[Gate 0] 指定的子系统缺少 Manifest: {missing}")
+        for subsystem_id in subsystems_filter:
+            if not any(_row_matches_subsystem(row, subsystem_id) for row in rows):
+                errors.append(f"[Gate 0] 资产看板未登记子系统 {subsystem_id}")
 
     return errors
 
@@ -437,37 +435,22 @@ def validate_gate_2(project_root: Path) -> list[str]:
 
 def validate_gate_3(project_root: Path, mode: str = "plan_only") -> list[str]:
     errors: list[str] = []
-    manifest_path = project_root / "docs" / "handoff" / "delivery-plan-manifest.json"
-    manifest, err = _load_json(manifest_path)
-    if err or not isinstance(manifest, dict):
-        return [f"[Gate 3] {err or 'delivery-plan-manifest.json 格式非法'}"]
+    rows, parse_errors = load_asset_board(project_root)
+    errors.extend(f"[Gate 3] {item}" for item in parse_errors)
 
-    if manifest.get("workflow_id") != "delivery-planner":
-        errors.append("[Gate 3] delivery-plan-manifest.json 的 workflow_id 必须为 'delivery-planner'")
+    delivery_path = "docs/03-delivery-plan"
+    if not any(row.path == delivery_path for row in rows):
+        errors.append(f"[Gate 3] ASSETS.md 没有一行指向本次计划目录 {delivery_path}/")
 
-    crev = manifest.get("consistency_review") or {}
-    if crev.get("status") != "PASS":
-        errors.append(f"[Gate 3] consistency_review.status 必须为 PASS（当前: {crev.get('status')}）")
-
-    prev = manifest.get("plan_review") or {}
-    if prev.get("status") != "PASS" or not str(prev.get("reviewer_assignment") or "").strip():
-        errors.append("[Gate 3] plan_review 必须为 PASS 且记录独立 reviewer_assignment")
-
-    readiness = manifest.get("readiness") or {}
-    if readiness.get("status") != "ready":
-        errors.append(f"[Gate 3] readiness.status 必须为 ready（当前: {readiness.get('status')}）")
-
-    if not manifest.get("ready_frontier") or not manifest.get("critical_path"):
-        errors.append("[Gate 3] delivery-plan-manifest.json 必须包含非空的 ready_frontier 与 critical_path")
-
-    for path_key in ("issues_plan_path", "roadmap_path"):
-        rel = str(manifest.get(path_key, "")).strip()
-        if not rel or not (project_root / rel).is_file():
-            errors.append(f"[Gate 3] {path_key} 指向的文件不存在: {rel}")
+    plan_path = project_root / delivery_path / "issues-plan.json"
+    roadmap_path = project_root / delivery_path / "roadmap.md"
+    if not plan_path.is_file():
+        errors.append(f"[Gate 3] 交付计划目录缺少 issues-plan.json: {plan_path}")
+    if not roadmap_path.is_file():
+        errors.append(f"[Gate 3] 交付计划目录缺少 roadmap.md: {roadmap_path}")
 
     if mode == "plan_and_publish":
-        plan_rel = str(manifest.get("issues_plan_path", "docs/03-delivery-plan/issues-plan.json"))
-        plan, perr = _load_json(project_root / plan_rel)
+        plan, perr = _load_json(plan_path)
         if perr or not isinstance(plan, dict):
             errors.append(f"[Gate 3] 无法读取 issues-plan.json 校验提单映射: {perr}")
         else:
@@ -478,7 +461,9 @@ def validate_gate_3(project_root: Path, mode: str = "plan_only") -> list[str]:
                 if not ref:
                     errors.append(f"[Gate 3] plan_and_publish 模式下 Issue {key} 缺少回写的 external_issue_ref")
                 elif ref in seen_refs:
-                    errors.append(f"[Gate 3] 检测到重复的 external_issue_ref='{ref}'（同时映射给 {seen_refs[ref]} 与 {key}）")
+                    errors.append(
+                        f"[Gate 3] 检测到重复的 external_issue_ref='{ref}'（同时映射给 {seen_refs[ref]} 与 {key}）"
+                    )
                 else:
                     seen_refs[ref] = key
 
@@ -487,14 +472,34 @@ def validate_gate_3(project_root: Path, mode: str = "plan_only") -> list[str]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Deterministic Gate Validator (Gate 0~3) for agentic-delivery-planner.")
-    parser.add_argument("--gate", required=True, choices=["0", "1", "2", "3", "all"], help="要执行的门禁编号")
+    parser.add_argument("--gate", choices=["0", "1", "2", "3", "all"], help="要执行的门禁编号")
     parser.add_argument("--project-root", required=True, help="目标项目根目录路径")
     parser.add_argument("--mode", default="plan_only", choices=["plan_only", "plan_and_publish"], help="工作流运行模式")
     parser.add_argument("--subsystems", default="", help="可选：逗号分隔的目标子系统 ID 列表")
     parser.add_argument("--out", default="", help="可选：输出 ready_frontier 与 critical_path 的 JSON 路径")
+    parser.add_argument("--register", action="store_true", help="在资产看板上登记或更新一行")
+    parser.add_argument("--asset", default="", help="登记时的资产名称")
+    parser.add_argument("--summary", default="", help="登记时的「是什么」")
+    parser.add_argument("--path", default="", help="登记时的相对目录")
     args = parser.parse_args()
 
     project_root = Path(args.project_root).resolve()
+    if args.register:
+        if not args.asset.strip() or not args.summary.strip() or not args.path.strip():
+            print("登记资产需要同时提供 --asset、--summary 和 --path")
+            return 1
+        try:
+            upsert_asset(project_root, args.asset, args.summary, args.path)
+        except ValueError as exc:
+            print(f"登记失败: {exc}")
+            return 1
+        print(f"REGISTERED {args.asset.strip()} -> {normalize_rel_path(args.path)}/")
+        if not args.gate:
+            return 0
+
+    if not args.gate:
+        print("需要 --gate，或使用 --register 登记资产")
+        return 1
     subsystems_filter = [s.strip() for s in args.subsystems.split(",") if s.strip()] or None
     out_schedule = Path(args.out) if args.out else None
 

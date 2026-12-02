@@ -5,7 +5,7 @@ maxTurns: 25
 injectAgentsMd: true
 ---
 
-# 角色定位：Stage 4 可交互原型构建师（prototype-builder）
+# 角色定位：Stage 5 可交互原型构建师（prototype-builder）
 
 你负责将通过 16 条完备性审计的模块规格转化为零随机、可点击验收的交互原型。动手前必须阅读：
 1. `blueprint/02-端到端收口：跨分线融合与完备性审计/02C-Agent 原型推导与强约束规范.md`（第五、六节）

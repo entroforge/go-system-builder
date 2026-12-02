@@ -104,6 +104,34 @@ function formatAssignment(a: Assignment): string {
   return lines.join("\n");
 }
 
+interface RoutingSummary {
+  run01A: boolean;
+  run01B: boolean;
+  run01C: boolean;
+}
+
+function deriveRouting(scope: unknown): RoutingSummary {
+  const routes = new Set<string>();
+  if (typeof scope === "object" && scope !== null) {
+    const scenarios = (scope as { subScenarioRouting?: unknown }).subScenarioRouting;
+    if (Array.isArray(scenarios)) {
+      for (const scenario of scenarios) {
+        if (typeof scenario !== "object" || scenario === null) continue;
+        const candidate = (scenario as { routes?: unknown }).routes;
+        if (!Array.isArray(candidate)) continue;
+        for (const route of candidate) {
+          if (route === "01A" || route === "01B" || route === "01C") routes.add(route);
+        }
+      }
+    }
+  }
+  return {
+    run01A: routes.has("01A"),
+    run01B: routes.has("01B"),
+    run01C: routes.has("01C"),
+  };
+}
+
 function buildGateArgs(
   gate: string,
   moduleDir: string,
@@ -111,6 +139,9 @@ function buildGateArgs(
     changeClass?: string;
     programBaselineVersion?: string;
     outPath?: string;
+    dcrFile?: string;
+    expectedTarget?: string;
+    expectedModuleId?: string;
   },
 ): string[] {
   const cmdArgs = ["scripts/validate_gates.py", "--gate", gate, "--dir", moduleDir];
@@ -122,6 +153,15 @@ function buildGateArgs(
   }
   if (extra?.outPath) {
     cmdArgs.push("--out", extra.outPath);
+  }
+  if (extra?.dcrFile) {
+    cmdArgs.push("--dcr-file", extra.dcrFile);
+  }
+  if (extra?.expectedTarget) {
+    cmdArgs.push("--expected-target", extra.expectedTarget);
+  }
+  if (extra?.expectedModuleId) {
+    cmdArgs.push("--expected-module-id", extra.expectedModuleId);
   }
   return cmdArgs;
 }
@@ -136,27 +176,37 @@ function filterVerifiedReworkTargets(
   if (verifiedItems.size === 0) {
     return [];
   }
-  return targets
-    .filter((t) => t.agent !== "spec-integrator")
-    .map((t) => ({
-      ...t,
-      failedItems: t.failedItems.filter((item) => verifiedItems.has(item)),
-    }))
-    .filter((t) => t.failedItems.length > 0);
+
+  const merged = new Map<ReworkTarget["agent"], ReworkTarget>();
+  for (const target of targets) {
+    const failedItems = target.failedItems.filter((item) => verifiedItems.has(item));
+    if (failedItems.length === 0) continue;
+    const existing = merged.get(target.agent);
+    if (!existing) {
+      merged.set(target.agent, { ...target, failedItems });
+      continue;
+    }
+    existing.failedItems = Array.from(new Set([...existing.failedItems, ...failedItems]));
+    existing.fixInstructions = [existing.fixInstructions, target.fixInstructions]
+      .filter((instruction) => instruction.trim().length > 0)
+      .join("；");
+  }
+  return Array.from(merged.values());
 }
 // --- END INLINED CORE ---
 
 interface ScopeSummary {
   /** 模块目录路径，如 modules/03A-L1a-catalog */
   moduleDir: string;
-  /** 是否执行 01A（对象与结构分线） */
-  run01A: boolean;
-  /** 是否执行 01B（强流程与时间线分线） */
-  run01B: boolean;
-  /** 是否执行 01C（高频控盘与交互分线） */
-  run01C: boolean;
   /** 锁定的单向闭包内核实体名 */
   coreKernelEntity: string;
+}
+
+interface DcrSummary {
+  /** DCR 目标类型 */
+  target: "module" | "program";
+  /** 受影响阶段，如 01B-flow / 01C-ux / SPEC */
+  impactScope: string;
 }
 
 interface AuditVerdict {
@@ -204,6 +254,24 @@ const buildPrototype = args.buildPrototype !== false;
 const maxReworkRounds = Number(args.maxReworkRounds ?? 2);
 const moduleDir = `modules/${moduleId}`;
 
+async function registerAsset(summary: string): Promise<void> {
+  const registered = await world.run("python3", [
+    "../tools/asset_board.py",
+    "register",
+    "--project-root",
+    ".",
+    "--asset",
+    moduleId,
+    "--summary",
+    summary,
+    "--path",
+    `${moduleDir}/`,
+  ]);
+  if (registered.exitCode !== 0) {
+    throw new Error(`登记资产失败：\n${registered.stdout}\n${registered.stderr}`);
+  }
+}
+
 async function loadPersona(role: string): Promise<string> {
   const raw = await files.read(`.zcode/agents/${role}.md`);
   return stripFrontmatter(raw);
@@ -227,18 +295,69 @@ async function runGateWithRepair(
   }
 }
 
+async function publishWithRepair(
+  publish: () => Promise<unknown>,
+  worker: Agent,
+  targetPath: string,
+  label: string,
+): Promise<void> {
+  try {
+    await publish();
+  } catch (error) {
+    log(`${label} 发布失败，回交产出者修复后重发：${String(error)}`);
+    await worker.ask(
+      `产物发布失败，请确保 ${targetPath} 存在、非空且路径正确，然后重新自检。原始错误：${String(error)}`,
+    );
+    await publish();
+  }
+}
+
+function summarizeDcr(raw: string): DcrSummary {
+  const parsed = JSON.parse(raw) as { target?: unknown; impact_scope?: unknown };
+  return {
+    target: parsed.target === "program" ? "program" : "module",
+    impactScope: typeof parsed.impact_scope === "string" ? parsed.impact_scope : "all",
+  };
+}
+
+function shouldRunStageForDcr(dcr: DcrSummary | null, stage: "0" | "1A" | "1B" | "1C" | "SPEC"): boolean {
+  if (!dcr || dcr.target === "program") return true;
+  const scope = dcr.impactScope.toLowerCase();
+  if (scope === "all" || scope === "00-scope" || scope === "scope") return true;
+  if (stage === "0") return false;
+  if (scope === "spec") return stage === "SPEC";
+  if (scope.includes("01a")) return stage === "1A" || stage === "1B" || stage === "1C";
+  if (scope.includes("01b")) return stage === "1B";
+  if (scope.includes("01c")) return stage === "1C";
+  return true;
+}
+
+async function loadScopeState(): Promise<{ summary: ScopeSummary; routing: RoutingSummary }> {
+  const raw = await files.read(`${moduleDir}/00-scope.json`);
+  const scope = JSON.parse(raw) as {
+    entitiesDependencyGraph?: Array<{ entity?: string; isCoreKernel?: boolean; closureLevel?: number }>;
+  };
+  const core = (scope.entitiesDependencyGraph ?? []).find(
+    (entity) => entity.isCoreKernel === true || entity.closureLevel === 1,
+  );
+  return {
+    summary: { moduleDir, coreKernelEntity: core?.entity ?? "" },
+    routing: deriveRouting(scope),
+  };
+}
+
 // ===========================================================================
 // 分支 1：Class A 局部修正快速通道（Change Brief → 独立确认 → Readiness）
 // ===========================================================================
 if (changeClass === "A") {
   phase("Class A: 起草 Change Brief 与独立分级确认");
 
-  const scopePersona = await loadPersona("scope-router");
-  const briefAuthor = agent(`变更简报·${moduleId}`, { system: scopePersona });
+  const briefAuthorPersona = await loadPersona("change-brief-author");
+  const briefAuthor = agent(`变更简报·${moduleId}`, { system: briefAuthorPersona });
   await briefAuthor.ask(
     formatAssignment({
       id: `CB-AUTHOR-${moduleId}`,
-      role: "scope-router",
+      role: "change-brief-author",
       responsibility: `为 Class A 局部修正需求起草 ${moduleDir}/change-brief.json（严格符合 schemas/change-brief.schema.json）。若评估发现实际涉及契约、DDL、权限或状态机变更，在 risks 中标明需升级为 Class B/C 并置 status="draft" 触发门禁拦截。`,
       inputs: ["schemas/change-brief.schema.json", `原始需求：${requirement}`],
       outputs: [`${moduleDir}/change-brief.json`],
@@ -247,12 +366,12 @@ if (changeClass === "A") {
     }),
   );
 
-  const auditorPersona = await loadPersona("completeness-auditor");
-  const classReviewer = agent(`分级确认·${moduleId}`, { system: auditorPersona });
+  const briefReviewerPersona = await loadPersona("change-brief-reviewer");
+  const classReviewer = agent(`分级确认·${moduleId}`, { system: briefReviewerPersona });
   await classReviewer.ask(
     formatAssignment({
       id: `CB-REVIEW-${moduleId}`,
-      role: "completeness-auditor",
+      role: "change-brief-reviewer",
       responsibility: `独立审查 ${moduleDir}/change-brief.json 是否确属 Class A（未改动契约与基线），将 classification_review.status 置为 confirmed 或 rejected 并填写 reviewer_assignment="分级确认·${moduleId}"。`,
       inputs: [`${moduleDir}/change-brief.json`, "schemas/change-brief.schema.json"],
       outputs: [`${moduleDir}/change-brief.json`],
@@ -271,7 +390,7 @@ if (changeClass === "A") {
     }),
   );
   if (stage1.exitCode !== 0) {
-    throw new Error(`Class A Readiness 阶段一确定性计算未通过：\n${stage1.stdout}\n${stage1.stderr}`);
+    log(`Class A Readiness 阶段一未就绪，转独立 Verifier 出具拒绝结论：\n${stage1.stdout}\n${stage1.stderr}`);
   }
 
   const readinessPersona = await loadPersona("readiness-verifier");
@@ -293,14 +412,25 @@ if (changeClass === "A") {
   );
 
   const isClassA = changeClass === "A";
-  await artifact.file("change-brief", `${moduleDir}/change-brief.json`, {
-    title: `Class A Change Brief (${moduleId})`,
-  });
-  await artifact.file("readiness", `${moduleDir}/readiness-decision.json`, {
-    title: `Readiness Decision (${moduleId})`,
-    primary: isClassA,
-  });
+  await publishWithRepair(
+    () => artifact.file("change-brief", `${moduleDir}/change-brief.json`, {
+      title: `Class A Change Brief (${moduleId})`,
+    }),
+    briefAuthor,
+    `${moduleDir}/change-brief.json`,
+    "Change Brief",
+  );
+  await publishWithRepair(
+    () => artifact.file("readiness", `${moduleDir}/readiness-decision.json`, {
+      title: `Readiness Decision (${moduleId})`,
+      primary: isClassA,
+    }),
+    readinessVerifier,
+    `${moduleDir}/readiness-decision.json`,
+    "Readiness Decision",
+  );
   report({ stage: "Class A Readiness", status: verdict.status, blockers: verdict.blockers });
+  await registerAsset(`Class A change brief for ${moduleId}`);
 
   return {
     moduleId,
@@ -313,38 +443,77 @@ if (changeClass === "A") {
 // ===========================================================================
 // 分支 2：Class B / C 完整后台设计流水线（S1 ~ S5 + 可选 Prototype）
 // ===========================================================================
-phase("Stage 0 (S1): 定界、行走骨架与五维诊断 (scope-router + Gate 0)");
+let dcrSummary: DcrSummary | null = null;
+if (dcrPath) {
+  const rawDcr = await files.read(dcrPath);
+  dcrSummary = summarizeDcr(rawDcr);
+  const expectedTarget = changeClass === "C" ? "program" : "module";
+  const dcrGate = await world.run(
+    "python3",
+    buildGateArgs("dcr", moduleDir, {
+      dcrFile: dcrPath,
+      expectedTarget,
+      expectedModuleId: moduleId,
+    }),
+  );
+  if (dcrGate.exitCode !== 0) {
+    throw new Error(`DCR 门禁未通过：\n${dcrGate.stdout}\n${dcrGate.stderr}`);
+  }
+} else if (changeClass === "C") {
+  throw new Error("Class C 基线变更必须提供 target=program 的 dcrPath；缺少 DCR 时禁止静默按 Class B 处理。");
+}
 
-const scopePersona = await loadPersona("scope-router");
-const scopeRouter = agent(`定界·${moduleId}`, { system: scopePersona });
+let scopeSummary: ScopeSummary;
+if (shouldRunStageForDcr(dcrSummary, "0")) {
+  phase("Stage 0 (S1): 定界、行走骨架与五维诊断 (scope-router + Gate 0)");
 
-const stage0Inputs = [
-  "blueprint/00-总纲与决策路由：如何诊断业务形态并选择设计范式.md",
-  "blueprint/02-端到端收口：跨分线融合与完备性审计/02C-Agent 原型推导与强约束规范.md",
-  "schemas/00-scope.schema.json",
-  `原始业务需求：${requirement}`,
-];
-if (dcrPath) stage0Inputs.push(`触发本次重开的 DCR：${dcrPath}`);
+  const scopePersona = await loadPersona("scope-router");
+  const scopeRouter = agent(`定界·${moduleId}`, { system: scopePersona });
 
-let scopeSummary = await scopeRouter.ask<ScopeSummary>(
-  formatAssignment({
-    id: `STAGE0-${moduleId}`,
-    role: "scope-router",
-    responsibility: `为模块 ${moduleId}（演进阶段=${stage}，变更级别=Class ${changeClass}）产出 ${moduleDir}/00-scope.json。若需求边界存在模糊点，采用保守的最小闭环切片并将显式假设写入 walkingSkeleton，不阻塞流水线。`,
-    inputs: stage0Inputs,
-    outputs: [`${moduleDir}/00-scope.json`],
-    forbidden: ["严禁修改 blueprint/", "严禁留空 outOfScopeList 或保留循环依赖"],
-    doneWhen: ["00-scope.json 通过 Gate 0 校验并返回路由摘要"],
-  }),
-);
+  const stage0Inputs = [
+    "blueprint/00-总纲与决策路由：如何诊断业务形态并选择设计范式.md",
+    "blueprint/02-端到端收口：跨分线融合与完备性审计/02C-Agent 原型推导与强约束规范.md",
+    "schemas/00-scope.schema.json",
+    `原始业务需求：${requirement}`,
+    `Program 基线版本：${programBaselineVersion || "null"}`,
+  ];
+  if (dcrPath) stage0Inputs.push(`触发本次重开的 DCR：${dcrPath}`);
 
-await runGateWithRepair("0", scopeRouter, `${moduleDir}/00-scope.json`);
-report({ stage: "Stage 0", status: "PASS", coreKernel: scopeSummary.coreKernelEntity });
+  scopeSummary = await scopeRouter.ask<ScopeSummary>(
+    formatAssignment({
+      id: `STAGE0-${moduleId}`,
+      role: "scope-router",
+      responsibility: `为模块 ${moduleId}（演进阶段=${stage}，变更级别=Class ${changeClass}）产出 ${moduleDir}/00-scope.json，programBaselineVersion 必须写入 ${programBaselineVersion || "null"}。若需求边界存在模糊点，采用保守的最小闭环切片并将显式假设写入 walkingSkeleton，不阻塞流水线。`,
+      inputs: stage0Inputs,
+      outputs: [`${moduleDir}/00-scope.json`],
+      forbidden: ["严禁修改 blueprint/", "严禁留空 outOfScopeList 或保留循环依赖"],
+      doneWhen: ["00-scope.json 通过 Gate 0 校验并返回核心实体摘要"],
+    }),
+  );
+
+  await runGateWithRepair("0", scopeRouter, `${moduleDir}/00-scope.json`);
+} else {
+  phase("Stage 0 (S1): 复用已有定界并校验 Gate 0");
+  scopeSummary = (await loadScopeState()).summary;
+  const gate0 = await world.run("python3", buildGateArgs("0", moduleDir));
+  if (gate0.exitCode !== 0) {
+    throw new Error(`复用已有 00-scope.json 的 Gate 0 校验失败：\n${gate0.stdout}\n${gate0.stderr}`);
+  }
+}
+
+const scopeState = await loadScopeState();
+scopeSummary = scopeState.summary;
+const routing = scopeState.routing;
+const contractInputs = [`${moduleDir}/00-scope.json`];
+if (routing.run01A) contractInputs.push(`${moduleDir}/01A-orca.json`);
+if (routing.run01B) contractInputs.push(`${moduleDir}/01B-flow.json`);
+if (routing.run01C) contractInputs.push(`${moduleDir}/01C-ux.json`);
+report({ stage: "Stage 0", status: "PASS", coreKernel: scopeSummary.coreKernelEntity, routing });
 
 // ---------------------------------------------------------------------------
 // Stage 1a: 对象与结构驱动推导 (01A)
 // ---------------------------------------------------------------------------
-if (scopeSummary.run01A) {
+if (routing.run01A && shouldRunStageForDcr(dcrSummary, "1A")) {
   phase("Stage 1a (S2/S3): OOUX 与 ORCA 矩阵建模 (ooux-architect + Gate 1A)");
 
   const oouxPersona = await loadPersona("ooux-architect");
@@ -372,65 +541,76 @@ if (scopeSummary.run01A) {
 // ---------------------------------------------------------------------------
 // Stage 1b: 01B（强流程与状态机）∥ 01C（控盘交互）并发推导
 // ---------------------------------------------------------------------------
-phase("Stage 1b (S2/S3): 01B 强流程与 01C 控盘交互并发推导");
+const run01B = routing.run01B && shouldRunStageForDcr(dcrSummary, "1B");
+const run01C = routing.run01C && shouldRunStageForDcr(dcrSummary, "1C");
+if (run01B || run01C) {
+  phase("Stage 1b (S2/S3): 01B 强流程与 01C 控盘交互并发推导");
 
-const parallelBranches: Promise<void>[] = [];
+  const parallelBranches: Promise<void>[] = [];
 
-if (scopeSummary.run01B) {
-  parallelBranches.push(
-    (async () => {
-      const flowPersona = await loadPersona("flow-modeler");
-      const flowModeler = agent(`流程建模·${moduleId}`, { system: flowPersona });
-      await flowModeler.ask(
-        formatAssignment({
-          id: `STAGE1B-${moduleId}`,
-          role: "flow-modeler",
-          responsibility: `产出 ${moduleDir}/01B-flow.json（Example Mapping、持久化/派生/正交状态三分法、Saga 补偿与四维异常切片）。遇到需求未明确的口径灰区，采用最保守的资金/库存安全默认策略写入 resolution 并置为 RESOLVED，同时在风险中留痕，不阻塞流水线。`,
-          inputs: [
-            `${moduleDir}/00-scope.json`,
-            `${moduleDir}/01A-orca.json`,
-            "blueprint/01-场景分线：不同业务形态的范式选型与处理指南/01B-强流程与时间线驱动型：Event Modeling 与 Task-Based UI 实操指南.md",
-            "schemas/01B-flow.schema.json",
-          ],
-          outputs: [`${moduleDir}/01B-flow.json`],
-          forbidden: ["严禁修改 00-scope.json 或 01A-orca.json", "严禁把派生状态写入 STORED 枚举"],
-          doneWhen: ["01B-flow.json 通过 Gate 1B 校验"],
-        }),
-      );
-      await runGateWithRepair("1B", flowModeler, `${moduleDir}/01B-flow.json`);
-      report({ stage: "Stage 1b (01B)", status: "PASS", artifact: `${moduleDir}/01B-flow.json` });
-    })(),
-  );
+  if (run01B) {
+    parallelBranches.push(
+      (async () => {
+        const flowPersona = await loadPersona("flow-modeler");
+        const flowModeler = agent(`流程建模·${moduleId}`, { system: flowPersona });
+        await flowModeler.ask(
+          formatAssignment({
+            id: `STAGE1B-${moduleId}`,
+            role: "flow-modeler",
+            responsibility: `产出 ${moduleDir}/01B-flow.json（Example Mapping、持久化/派生/正交状态三分法、Saga 补偿与四维异常切片）。遇到需求未明确的口径灰区，必须采用最保守的资金/库存安全默认策略写入 resolution 并置为 RESOLVED，同时把假设与风险写进 questions[].resolution，供 spec-integrator 继承到 SPEC.md 风险章节；严禁以 OPEN 状态交卷。`,
+            inputs: [
+              `${moduleDir}/00-scope.json`,
+              `${moduleDir}/01A-orca.json`,
+              "blueprint/01-场景分线：不同业务形态的范式选型与处理指南/01B-强流程与时间线驱动型：Event Modeling 与 Task-Based UI 实操指南.md",
+              "schemas/01B-flow.schema.json",
+            ],
+            outputs: [`${moduleDir}/01B-flow.json`],
+            forbidden: ["严禁修改 00-scope.json 或 01A-orca.json", "严禁把派生状态写入 STORED 枚举", "严禁遗留 OPEN Question"],
+            doneWhen: ["01B-flow.json 通过 Gate 1B 校验且所有 Question 均为 RESOLVED"],
+          }),
+        );
+        await runGateWithRepair("1B", flowModeler, `${moduleDir}/01B-flow.json`);
+        report({ stage: "Stage 1b (01B)", status: "PASS", artifact: `${moduleDir}/01B-flow.json` });
+      })(),
+    );
+  }
+
+  if (run01C) {
+    parallelBranches.push(
+      (async () => {
+        const uxPersona = await loadPersona("ux-designer");
+        const uxDesigner = agent(`控盘交互·${moduleId}`, { system: uxPersona });
+        await uxDesigner.ask(
+          formatAssignment({
+            id: `STAGE1C-${moduleId}`,
+            role: "ux-designer",
+            responsibility: `产出 ${moduleDir}/01C-ux.json（全局导航、操作聚类、SAP Fiori Floorplans、容器定量路由、五态一冲突）及 ${moduleDir}/diagrams/ 下的 PlantUML Salt 线框。`,
+            inputs: [
+              `${moduleDir}/00-scope.json`,
+              `${moduleDir}/01A-orca.json`,
+              "blueprint/01-场景分线：不同业务形态的范式选型与处理指南/01C-高频控盘与观测驱动型：SAP Fiori Floorplans 与自动化工作台指南.md",
+              "schemas/01C-ux.schema.json",
+            ],
+            outputs: [`${moduleDir}/01C-ux.json`, `${moduleDir}/diagrams/`],
+            forbidden: ["严禁将子对象放入一级导航", "严禁使用多 Tab 重度表单或 Card 堆砌列表"],
+            doneWhen: ["01C-ux.json 通过 Gate 1C 校验"],
+          }),
+        );
+        await runGateWithRepair("1C", uxDesigner, `${moduleDir}/01C-ux.json`);
+        report({ stage: "Stage 1b (01C)", status: "PASS", artifact: `${moduleDir}/01C-ux.json` });
+      })(),
+    );
+  }
+
+  const branchResults = await Promise.allSettled(parallelBranches);
+  const branchFailures = branchResults
+    .map((result, index) => ({ result, index }))
+    .filter((item) => item.result.status === "rejected")
+    .map((item) => `分支 ${item.index + 1}: ${String((item.result as PromiseRejectedResult).reason)}`);
+  if (branchFailures.length > 0) {
+    throw new Error(`Stage 1b 并发分支失败：\n${branchFailures.join("\n")}`);
+  }
 }
-
-if (scopeSummary.run01C) {
-  parallelBranches.push(
-    (async () => {
-      const uxPersona = await loadPersona("ux-designer");
-      const uxDesigner = agent(`控盘交互·${moduleId}`, { system: uxPersona });
-      await uxDesigner.ask(
-        formatAssignment({
-          id: `STAGE1C-${moduleId}`,
-          role: "ux-designer",
-          responsibility: `产出 ${moduleDir}/01C-ux.json（全局导航、操作聚类、SAP Fiori Floorplans、容器定量路由、五态一冲突）及 ${moduleDir}/diagrams/ 下的 PlantUML Salt 线框。`,
-          inputs: [
-            `${moduleDir}/00-scope.json`,
-            `${moduleDir}/01A-orca.json`,
-            "blueprint/01-场景分线：不同业务形态的范式选型与处理指南/01C-高频控盘与观测驱动型：SAP Fiori Floorplans 与自动化工作台指南.md",
-            "schemas/01C-ux.schema.json",
-          ],
-          outputs: [`${moduleDir}/01C-ux.json`, `${moduleDir}/diagrams/`],
-          forbidden: ["严禁将子对象放入一级导航", "严禁使用多 Tab 重度表单或 Card 堆砌列表"],
-          doneWhen: ["01C-ux.json 通过 Gate 1C 校验"],
-        }),
-      );
-      await runGateWithRepair("1C", uxDesigner, `${moduleDir}/01C-ux.json`);
-      report({ stage: "Stage 1b (01C)", status: "PASS", artifact: `${moduleDir}/01C-ux.json` });
-    })(),
-  );
-}
-
-await Promise.all(parallelBranches);
 
 // ---------------------------------------------------------------------------
 // Stage 2 & Stage 3: 四层融合 + S4 TASK DAG + 交叉审查（Reviewer → Confirmer → Fresh Final）
@@ -445,6 +625,8 @@ const specIntegrator = agent(`跨线融合·${moduleId}`, { system: integratorPe
 let finalAudit: AuditVerdict = { overallStatus: "FAIL", passedCount: 0, reworkTargets: [] };
 let lastAuditorAssignment = "";
 let lastConfirmerAssignment: string | null = null;
+let pendingIntegratorInstructions = "";
+let pendingAuditFeedback = "";
 
 for (let iteration = 1; iteration <= maxReworkRounds + 1; iteration++) {
   log(`第 ${iteration} 轮：执行 Stage 2 跨线融合与 S4 TASK DAG 产出`);
@@ -452,19 +634,18 @@ for (let iteration = 1; iteration <= maxReworkRounds + 1; iteration++) {
     formatAssignment({
       id: `STAGE2-r${iteration}-${moduleId}`,
       role: "spec-integrator",
-      responsibility: `融合 00/01A/01B/01C 产出 ${moduleDir}/SPEC.md、diagrams/ 及 ${moduleDir}/design-manifest.json（module_id=${moduleId}，change_class=${changeClass}，含无环 S4 TASK DAG 与 write_paths；${programBaselineVersion ? `program_manifest.baseline_version="${programBaselineVersion}"` : "无项目级基线时显式声明 no_program_baseline"}；${dcrPath ? `关联 DCR ${dcrPath}` : "change_request_id=null"}）。`,
-      inputs: [
-        `${moduleDir}/00-scope.json`,
-        `${moduleDir}/01A-orca.json`,
-        `${moduleDir}/01B-flow.json`,
-        `${moduleDir}/01C-ux.json`,
-        "schemas/design-manifest.schema.json",
-      ],
-      outputs: [`${moduleDir}/SPEC.md`, `${moduleDir}/design-manifest.json`],
-      forbidden: ["严禁自己填写 readiness-decision.json", "严禁省略 TASK write_paths"],
-      doneWhen: ["SPEC.md 完备且 design-manifest.json 通过 manifest 门禁"],
+      responsibility: `融合已启用的 00/01A/01B/01C 契约，产出 ${moduleDir}/SPEC.md、${moduleDir}/task-dag.json 与 diagrams/（module_id=${moduleId}，change_class=${changeClass}）。SPEC.md 必须包含 TASK DAG 章节，并把 01B 中所有 RESOLVED Question 的 resolution 继承到“风险与假设”章节。不要手改 ASSETS.md，登记由工作流收尾脚本完成。${dcrPath ? `若存在变更说明 ${dcrPath}，把它吸收进 SPEC.md。` : ""}${pendingIntegratorInstructions ? ` 本轮必须处理上一轮审计返工：${pendingIntegratorInstructions}` : ""}`,
+      inputs: [...contractInputs, "schemas/task-dag.schema.json"],
+      outputs: [`${moduleDir}/SPEC.md`, `${moduleDir}/task-dag.json`],
+      forbidden: ["严禁另写 design-manifest.json 或 readiness-decision.json", "严禁遗漏 01B resolution 的风险留痕", "严禁手改 ASSETS.md"],
+      doneWhen: ["SPEC.md 与 task-dag.json 落盘，且 task-dag/spec 门禁通过"],
     }),
   );
+  pendingIntegratorInstructions = "";
+  await runGateWithRepair("task-dag", specIntegrator, `${moduleDir}/task-dag.json`);
+  await runGateWithRepair("spec", specIntegrator, `${moduleDir}/SPEC.md`);
+  await registerAsset(`Admin module ${moduleId}`);
+  await runGateWithRepair("assets", specIntegrator, "ASSETS.md");
 
   lastAuditorAssignment = `审计-r${iteration}·${moduleId}`;
   const auditor = agent(lastAuditorAssignment, { system: auditorPersona });
@@ -472,14 +653,11 @@ for (let iteration = 1; iteration <= maxReworkRounds + 1; iteration++) {
     formatAssignment({
       id: `STAGE3-AUDIT-r${iteration}-${moduleId}`,
       role: "completeness-auditor",
-      responsibility: `对 ${moduleDir}/ 全部契约、SPEC.md、diagrams/ 与 design-manifest.json 执行 02A 16 条独立审计（iteration=${iteration}），写入 ${moduleDir}/audit-report.json。`,
+      responsibility: `对 ${moduleDir}/ 全部已启用契约、SPEC.md、task-dag.json 与 diagrams/ 执行 02A 16 条独立审计（iteration=${iteration}），写入 ${moduleDir}/audit-report.json。${pendingAuditFeedback ? ` 上一轮 Confirmer 的复核反馈：${pendingAuditFeedback}` : ""}`,
       inputs: [
         `${moduleDir}/SPEC.md`,
-        `${moduleDir}/design-manifest.json`,
-        `${moduleDir}/00-scope.json`,
-        `${moduleDir}/01A-orca.json`,
-        `${moduleDir}/01B-flow.json`,
-        `${moduleDir}/01C-ux.json`,
+        ...contractInputs,
+        `${moduleDir}/task-dag.json`,
         "schemas/audit-report.schema.json",
       ],
       outputs: [`${moduleDir}/audit-report.json`],
@@ -487,6 +665,7 @@ for (let iteration = 1; iteration <= maxReworkRounds + 1; iteration++) {
       doneWhen: ["audit-report.json 通过 Gate 3 且返回结构化结论"],
     }),
   );
+  pendingAuditFeedback = "";
 
   const gate3 = await world.run("python3", buildGateArgs("3", moduleDir));
   if (gate3.exitCode !== 0) {
@@ -517,7 +696,7 @@ for (let iteration = 1; iteration <= maxReworkRounds + 1; iteration++) {
       id: `STAGE3-CONFIRM-r${iteration}-${moduleId}`,
       role: "confirmer",
       responsibility: `独立复现 ${moduleDir}/audit-report.json 中所有 FAIL 项，逐条判定 verified 或 unconfirmed。`,
-      inputs: [`${moduleDir}/audit-report.json`, `${moduleDir}/SPEC.md`, `${moduleDir}/design-manifest.json`],
+      inputs: [`${moduleDir}/audit-report.json`, `${moduleDir}/SPEC.md`, ...contractInputs],
       outputs: ["结构化 ConfirmerResult 返回值"],
       forbidden: ["严格只读：严禁修改任何文件，严禁静默删除未复现项"],
       doneWhen: ["每条 FAIL 项均有独立复现证据结论"],
@@ -525,13 +704,24 @@ for (let iteration = 1; iteration <= maxReworkRounds + 1; iteration++) {
   );
 
   const actionable = filterVerifiedReworkTargets(finalAudit.reworkTargets, confRes.confirmations);
-  if (actionable.length === 0) {
-    log("所有阻塞 Finding 均未被 Confirmer 复现，跳出返工并交 Fresh Final Reviewer 复核");
-    break;
+  const integratorTarget = actionable.find((target) => target.agent === "spec-integrator");
+  const workerTargets = actionable.filter((target) => target.agent !== "spec-integrator");
+  if (integratorTarget) {
+    pendingIntegratorInstructions = `失败项 [${integratorTarget.failedItems.join(", ")}]：${integratorTarget.fixInstructions}`;
   }
 
-  await Promise.all(
-    actionable.map(async (target) => {
+  if (workerTargets.length === 0) {
+    if (integratorTarget) {
+      log("已确认缺陷只需重跑跨线融合，进入下一轮迭代");
+      continue;
+    }
+    pendingAuditFeedback = `Confirmer 未复现任何阻塞 Finding：${JSON.stringify(confRes.confirmations)}。请重新核对误报并更新 audit-report.json；不得保留无证据的 FAIL。`;
+    log("没有可定向修复的已确认缺陷，回传审计员复核误报");
+    continue;
+  }
+
+  const reworkResults = await Promise.allSettled(
+    workerTargets.map(async (target) => {
       const workerPersona = await loadPersona(target.agent);
       const worker = agent(`修复-r${iteration}·${target.agent}·${moduleId}`, {
         system: workerPersona,
@@ -541,7 +731,7 @@ for (let iteration = 1; iteration <= maxReworkRounds + 1; iteration++) {
           id: `REWORK-r${iteration}-${target.agent}-${moduleId}`,
           role: target.agent,
           responsibility: `修复经 Confirmer 坐实的审计失败项 [${target.failedItems.join(", ")}]：${target.fixInstructions}`,
-          inputs: [`${moduleDir}/audit-report.json`, `${moduleDir}/SPEC.md`],
+          inputs: [`${moduleDir}/audit-report.json`, `${moduleDir}/SPEC.md`, ...contractInputs],
           outputs: [`${moduleDir}/ 对应分线契约 JSON`],
           forbidden: ["严禁缩小需求或删除测试以换取通过"],
           doneWhen: ["对应契约已修复并通过本分线 Gate 校验"],
@@ -549,6 +739,13 @@ for (let iteration = 1; iteration <= maxReworkRounds + 1; iteration++) {
       );
     }),
   );
+  const reworkFailures = reworkResults
+    .map((result, index) => ({ result, index }))
+    .filter((item) => item.result.status === "rejected")
+    .map((item) => `${workerTargets[item.index]?.agent ?? item.index}: ${String((item.result as PromiseRejectedResult).reason)}`);
+  if (reworkFailures.length > 0) {
+    throw new Error(`定向返工分支失败：\n${reworkFailures.join("\n")}`);
+  }
 }
 
 // Fresh Final Reviewer：未看过早期稿件的独立终审
@@ -558,11 +755,11 @@ const freshVerdict = await freshReviewer.ask<FinalReviewResult>(
   formatAssignment({
     id: `FRESH-FINAL-${moduleId}`,
     role: "completeness-auditor",
-    responsibility: `作为未见过早期稿件的 Fresh Final Reviewer，从最终产物出发独立核验 ${moduleDir}/SPEC.md、${moduleDir}/design-manifest.json 与 ${moduleDir}/audit-report.json 还会坏在哪里、还缺什么。若通过，确认 design-manifest.json 中 review 字段记录了独立审查者（reviewer_assignment="${lastAuditorAssignment}"，fresh_final_reviewer_assignment="${freshAssignment}"）。`,
-    inputs: [`${moduleDir}/SPEC.md`, `${moduleDir}/design-manifest.json`, `${moduleDir}/audit-report.json`],
-    outputs: ["结构化 FinalReviewResult 返回值"],
-    forbidden: ["严格只读：严禁修改任何业务文件"],
-    doneWhen: ["给出明确的 PASS 或 FAIL 终审结论"],
+    responsibility: `作为未见过早期稿件的 Fresh Final Reviewer，从最终产物出发独立核验 ${moduleDir}/SPEC.md、${moduleDir}/task-dag.json 与 ${moduleDir}/audit-report.json 还会坏在哪里、还缺什么。若通过，在 ${moduleDir}/REVIEW.md 写入审查者（reviewer_assignment: ${lastAuditorAssignment} / fresh_final_reviewer_assignment: ${freshAssignment}）、status: PASS 和还没收口的问题。`,
+    inputs: [`${moduleDir}/SPEC.md`, `${moduleDir}/task-dag.json`, `${moduleDir}/audit-report.json`],
+    outputs: [`${moduleDir}/REVIEW.md`],
+    forbidden: ["除 REVIEW.md 外，严禁修改任何业务文件"],
+    doneWhen: ["REVIEW.md 包含两个独立审查者字段与 status: PASS，并返回明确 PASS/FAIL 结论"],
   }),
 );
 if (freshVerdict.status !== "PASS") {
@@ -583,9 +780,7 @@ const readinessStage1 = await world.run(
   }),
 );
 if (readinessStage1.exitCode !== 0) {
-  throw new Error(
-    `Readiness 阶段一确定性计算未就绪：\n${readinessStage1.stdout}\n${readinessStage1.stderr}`,
-  );
+  log(`Readiness 阶段一未就绪，转独立 Verifier 出具拒绝结论：\n${readinessStage1.stdout}\n${readinessStage1.stderr}`);
 }
 
 const readinessPersona = await loadPersona("readiness-verifier");
@@ -595,32 +790,52 @@ const readinessVerdict = await readinessVerifier.ask<ReadinessVerdict>(
   formatAssignment({
     id: `READINESS-${moduleId}`,
     role: "readiness-verifier",
-    responsibility: `核对 ${moduleDir}/readiness-stage1.json、${moduleDir}/design-manifest.json 与 ${moduleDir}/audit-report.json，确认证据真实、版本无漂移且审查者独立（${lastAuditorAssignment} / ${freshAssignment}），签发 ${moduleDir}/readiness-decision.json（verifier_assignment="${verifierAssignment}"）。`,
+    responsibility: `核对 ${moduleDir}/readiness-stage1.json、${moduleDir}/SPEC.md、${moduleDir}/REVIEW.md 与 ${moduleDir}/audit-report.json，确认证据真实且审查者独立（${lastAuditorAssignment} / ${freshAssignment}）。确认项目根目录资产看板已有一行指向 ${moduleDir}/。将最终结论写入 ${moduleDir}/REVIEW.md：保留 reviewer_assignment 与 fresh_final_reviewer_assignment，新增 verifier_assignment: ${verifierAssignment} 和 readiness_status: ready / not_ready / blocked / stale；不得把 status: PASS 改成其他值。不另写 readiness-decision.json。`,
     inputs: [
       `${moduleDir}/readiness-stage1.json`,
-      `${moduleDir}/design-manifest.json`,
+      `${moduleDir}/SPEC.md`,
+      `${moduleDir}/task-dag.json`,
       `${moduleDir}/audit-report.json`,
-      "schemas/readiness-decision.schema.json",
+      `${moduleDir}/REVIEW.md`,
+      "ASSETS.md",
     ],
-    outputs: [`${moduleDir}/readiness-decision.json`],
-    forbidden: ["严禁修改 SPEC.md、design-manifest.json 或补写任何上游产物"],
-    doneWhen: ["readiness-decision.json 已签发并返回结构化状态"],
+    outputs: [`${moduleDir}/REVIEW.md`],
+    forbidden: ["严禁修改 SPEC.md 或补写任何上游产物", "严禁另写 design-manifest.json"],
+    doneWhen: ["REVIEW.md 写明结论，资产看板已登记本模块目录"],
   }),
 );
 
-const willBuildPrototype = buildPrototype && readinessVerdict.status === "ready";
+const willBuildPrototype = buildPrototype && readinessVerdict.status === "ready" && routing.run01C;
+if (buildPrototype && readinessVerdict.status === "ready" && !routing.run01C) {
+  log("本次未启用 01C 交互分线，跳过六态原型生成");
+}
 
-await artifact.file("spec", `${moduleDir}/SPEC.md`, {
-  title: `研发规格书 (${moduleId})`,
-  description: "经 16 条交叉审查与 Fresh Final Reviewer 终审通过的四层融合规格书。",
-  primary: !willBuildPrototype,
-});
-await artifact.file("design-manifest", `${moduleDir}/design-manifest.json`, {
-  title: `Design Manifest (${moduleId})`,
-});
-await artifact.file("readiness-decision", `${moduleDir}/readiness-decision.json`, {
-  title: `Readiness Decision (${moduleId})`,
-});
+await publishWithRepair(
+  () => artifact.file("spec", `${moduleDir}/SPEC.md`, {
+    title: `研发规格书 (${moduleId})`,
+    description: "经 16 条交叉审查与 Fresh Final Reviewer 终审通过的四层融合规格书。",
+    primary: !willBuildPrototype,
+  }),
+  specIntegrator,
+  `${moduleDir}/SPEC.md`,
+  "SPEC.md",
+);
+await publishWithRepair(
+  () => artifact.file("review-note", `${moduleDir}/REVIEW.md`, {
+    title: `审查说明 (${moduleId})`,
+  }),
+  readinessVerifier,
+  `${moduleDir}/REVIEW.md`,
+  "REVIEW.md",
+);
+await publishWithRepair(
+  () => artifact.file("asset-board", "ASSETS.md", {
+    title: "项目资产看板",
+  }),
+  specIntegrator,
+  "ASSETS.md",
+  "ASSETS.md",
+);
 report({
   stage: "Stage 4 Readiness",
   status: readinessVerdict.status,
@@ -643,17 +858,15 @@ if (willBuildPrototype) {
     formatAssignment({
       id: `STAGE5-PROTO-${moduleId}`,
       role: "prototype-builder",
-      responsibility: `基于已签发就绪的 SPEC.md、01A-orca.json 与 01C-ux.json，在 ${moduleDir}/prototype/ 下生成 seed-data.json、内置六态 Harness 调试浮窗的可交互原型，并产出 ${moduleDir}/prototype-manifest.json（符合 schemas/prototype-manifest.schema.json）。`,
+      responsibility: `基于已就绪的 SPEC.md、01A-orca.json 与 01C-ux.json，在 ${moduleDir}/prototype/ 下生成 seed-data.json 和内置六态 Harness 调试浮窗的可交互原型。`,
       inputs: [
         `${moduleDir}/SPEC.md`,
         `${moduleDir}/01A-orca.json`,
         `${moduleDir}/01C-ux.json`,
-        "schemas/prototype-manifest.schema.json",
       ],
       outputs: [
         `${moduleDir}/prototype/seed-data.json`,
         `${moduleDir}/prototype/index.html`,
-        `${moduleDir}/prototype-manifest.json`,
       ],
       forbidden: ["严禁违反 02C 组件白名单与负向禁令", "严禁省略 409 乐观锁弹窗或边界样本"],
       doneWhen: ["Gate 4 校验通过并返回入口文件路径"],
@@ -661,23 +874,28 @@ if (willBuildPrototype) {
   );
 
   await runGateWithRepair("4", protoBuilder, `${moduleDir}/prototype/`);
+  const prototypeEntry = prototypeOutput.entryFile;
 
-  await artifact.file("prototype", prototypeOutput.entryFile, {
-    title: `六态可交互原型 (${moduleId})`,
-    description: "含边界 Seed Data 与六态 Harness 调试浮窗的可交互原型入口。",
-    primary: true,
-  });
-  await artifact.file("prototype-manifest", `${moduleDir}/prototype-manifest.json`, {
-    title: `Prototype Manifest (${moduleId})`,
-  });
-  report({ stage: "Stage 5 Prototype", status: "PASS", entryFile: prototypeOutput.entryFile });
+  await publishWithRepair(
+    () => artifact.file("prototype", prototypeEntry, {
+      title: `六态可交互原型 (${moduleId})`,
+      description: "含边界 Seed Data 与六态 Harness 调试浮窗的可交互原型入口。",
+      primary: true,
+    }),
+    protoBuilder,
+    prototypeEntry,
+    "原型入口",
+  );
+  report({ stage: "Stage 5 Prototype", status: "PASS", entryFile: prototypeEntry });
 }
+
+await registerAsset(`Admin module ${moduleId}`);
 
 return {
   moduleId,
   changeClass,
   specFile: `${moduleDir}/SPEC.md`,
-  designManifest: `${moduleDir}/design-manifest.json`,
+  assetPath: moduleDir,
   readinessStatus: readinessVerdict.status,
   prototype: prototypeOutput,
 };

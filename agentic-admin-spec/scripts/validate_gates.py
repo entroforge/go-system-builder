@@ -18,8 +18,12 @@ from collections import deque
 from pathlib import Path
 from typing import Any
 
+from json_schema import validate_instance
 
-CALCULATION_RULE_VERSION = "1.0"
+
+ROOT = Path(__file__).resolve().parents[1]
+SCHEMAS_DIR = ROOT / "schemas"
+CALCULATION_RULE_VERSION = "2.0"
 
 REQUIRED_NEGATIVE_CASES = (
     "L0_formatOutOfBounds",
@@ -45,8 +49,28 @@ REQUIRED_UI_STATES = (
     "conflict409",
 )
 
+REQUIRED_HARNESS_STATES = (
+    "ideal",
+    "emptyFirstUse",
+    "emptyNoMatch",
+    "loading",
+    "error",
+    "conflict409",
+)
+
 STRICT_L2_SENSITIVITIES = {"MONEY", "STOCK", "UNIQUE_ID", "STATE"}
 REQUIRED_DESIGN_COVERS = {"S1", "S2", "S3", "S4", "S5"}
+SCHEMA_FILES = {
+    "0": "00-scope.schema.json",
+    "1A": "01A-orca.schema.json",
+    "1B": "01B-flow.schema.json",
+    "1C": "01C-ux.schema.json",
+    "3": "audit-report.schema.json",
+    "manifest": "design-manifest.schema.json",
+    "change-brief": "change-brief.schema.json",
+    "dcr": "dcr.schema.json",
+    "task-dag": "task-dag.schema.json",
+}
 
 
 def _non_empty_str(val: Any) -> bool:
@@ -65,13 +89,27 @@ def _load_json(path: Path) -> tuple[dict[str, Any] | None, list[str]]:
         return None, [f"JSON 解析失败 ({path}): {exc}"]
 
 
+def _schema_errors(data: dict[str, Any], schema_key: str) -> list[str]:
+    schema_path = SCHEMAS_DIR / SCHEMA_FILES[schema_key]
+    try:
+        schema = json.loads(schema_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        return [f"[Schema] 无法加载 {schema_path}: {exc}"]
+    return [f"[Schema:{schema_key}] {error}" for error in validate_instance(data, schema)]
+
+
+def _enabled_routes(scope: dict[str, Any]) -> set[str]:
+    routes: set[str] = set()
+    for scenario in scope.get("subScenarioRouting", []):
+        for route in scenario.get("routes", []):
+            if route in {"01A", "01B", "01C"}:
+                routes.add(route)
+    return routes
+
+
 def validate_gate_0(data: dict[str, Any]) -> list[str]:
     """Gate 0: 阶段纯洁性 + 拓扑零环尺 + 内核定锚校验."""
-    errors: list[str] = []
-
-    for key in ("moduleId", "moduleName", "stage", "walkingSkeleton", "outOfScopeList", "entitiesDependencyGraph", "subScenarioRouting"):
-        if key not in data:
-            errors.append(f"[Gate 0] 缺少必填顶层字段: {key}")
+    errors: list[str] = _schema_errors(data, "0")
     if errors:
         return errors
 
@@ -91,6 +129,7 @@ def validate_gate_0(data: dict[str, Any]) -> list[str]:
     in_degree: dict[str, int] = {n: 0 for n in nodes}
     adj: dict[str, list[str]] = {n: [] for n in nodes}
     zero_out_nodes: list[str] = []
+    core_candidates: list[str] = []
     has_core_kernel = False
 
     for item in graph:
@@ -106,15 +145,18 @@ def validate_gate_0(data: dict[str, Any]) -> list[str]:
                 errors.append(f"[Gate 0] 内核实体 '{ent}' 出度必须为 0，当前依赖: {deps}")
             else:
                 has_core_kernel = True
+                core_candidates.append(ent)
         for dep in deps:
             if dep == ent:
                 errors.append(f"[Gate 0] 检测到自环依赖: {ent} -> {ent}")
                 continue
             if dep not in nodes:
+                errors.append(f"[Gate 0] 未知依赖: 实体 '{ent}' 依赖了未定义的实体 '{dep}'")
                 continue
             adj[ent].append(dep)
             in_degree[dep] += 1
 
+    original_in_degree = in_degree.copy()
     queue = deque([n for n, deg in in_degree.items() if deg == 0])
     visited = 0
     while queue:
@@ -131,16 +173,25 @@ def validate_gate_0(data: dict[str, Any]) -> list[str]:
 
     if not zero_out_nodes or not has_core_kernel:
         errors.append("[Gate 0] 内核定锚失败: 必须存在至少 1 个出度为 0 且标记为闭包 1 / isCoreKernel 的核心事实源对象")
+    elif core_candidates:
+        max_in_degree = max(original_in_degree.values()) if original_in_degree else 0
+        if not any(original_in_degree[candidate] == max_in_degree for candidate in core_candidates):
+            errors.append(
+                f"[Gate 0] 内核定锚失败: 核心事实源必须是入度最高的对象之一，当前核心候选 {core_candidates}，最大入度 {max_in_degree}"
+            )
+
+    routes = _enabled_routes(data)
+    if not routes:
+        errors.append("[Gate 0] 路由失败: subScenarioRouting 至少启用一个分线")
+    if routes & {"01B", "01C"} and "01A" not in routes:
+        errors.append("[Gate 0] 因果顺序失败: 启用 01B/01C 时必须同时启用 01A 以锁定对象词表")
 
     return errors
 
 
 def validate_gate_1a(data: dict[str, Any]) -> list[str]:
     """Gate 1A: SIP 对象校验 + 三端校验归属尺 + 四类反例尺 + ABAC 行级隔离."""
-    errors: list[str] = []
-    for key in ("moduleId", "objects", "nomMatrix", "rbacAbacMatrix", "objectMaps"):
-        if key not in data:
-            errors.append(f"[Gate 1A] 缺少必填顶层字段: {key}")
+    errors: list[str] = _schema_errors(data, "1A")
     if errors:
         return errors
 
@@ -179,12 +230,8 @@ def validate_gate_1b(
     orca_data: dict[str, Any] | None = None,
 ) -> tuple[list[str], list[dict[str, Any]]]:
     """Gate 1B: 漂移反证尺 + 专属命令尺 + 四维异常切片 + 口径一致性检查."""
-    errors: list[str] = []
+    errors: list[str] = _schema_errors(data, "1B")
     open_questions: list[dict[str, Any]] = []
-
-    for key in ("moduleId", "exampleMapping", "states", "commandsAndSaga", "exceptionSlices"):
-        if key not in data:
-            errors.append(f"[Gate 1B] 缺少必填顶层字段: {key}")
     if errors:
         return errors, open_questions
 
@@ -192,6 +239,13 @@ def validate_gate_1b(
         for q in card.get("questions", []):
             if q.get("status") == "OPEN":
                 open_questions.append({"cta": card.get("cta"), **q})
+                errors.append(
+                    f"[Gate 1B] 未决口径失败: CTA '{card.get('cta')}' 的 Question '{q.get('id')}' 仍为 OPEN；必须采用保守默认策略写入 resolution 并置为 RESOLVED"
+                )
+            elif q.get("status") == "RESOLVED" and not _non_empty_str(q.get("resolution")):
+                errors.append(
+                    f"[Gate 1B] 口径留痕失败: CTA '{card.get('cta')}' 的 Question '{q.get('id')}' 已置 RESOLVED，但 resolution 为空"
+                )
 
     known_objects = (
         {o["name"] for o in orca_data.get("objects", []) if _non_empty_str(o.get("name"))}
@@ -244,10 +298,7 @@ def validate_gate_1b(
 
 def validate_gate_1c(data: dict[str, Any], orca_data: dict[str, Any] | None = None) -> list[str]:
     """Gate 1C: 全局导航铁律 + 容器定量路由尺 + 五态一冲突填表尺 + 负向禁令."""
-    errors: list[str] = []
-    for key in ("moduleId", "navigationTree", "actionClusters", "pages"):
-        if key not in data:
-            errors.append(f"[Gate 1C] 缺少必填顶层字段: {key}")
+    errors: list[str] = _schema_errors(data, "1C")
     if errors:
         return errors
 
@@ -299,10 +350,7 @@ def validate_gate_1c(data: dict[str, Any], orca_data: dict[str, Any] | None = No
 
 def validate_gate_3(data: dict[str, Any]) -> list[str]:
     """Gate 3: 16 条完备性审计报告结构与结论一致性校验."""
-    errors: list[str] = []
-    for key in ("moduleId", "iteration", "overallStatus", "checklistResults", "reworkTargets"):
-        if key not in data:
-            errors.append(f"[Gate 3] 缺少必填顶层字段: {key}")
+    errors: list[str] = _schema_errors(data, "3")
     if errors:
         return errors
 
@@ -348,42 +396,77 @@ def validate_gate_4(module_dir: Path) -> list[str]:
         return errors
 
     combined_source = "\n".join(p.read_text(encoding="utf-8", errors="ignore") for p in code_files)
-    for marker in ("409", "emptyFirstUse", "emptyNoMatch", "loading"):
+    for marker in REQUIRED_HARNESS_STATES:
         if marker not in combined_source:
             errors.append(f"[Gate 4] 六态可点击尺失败: 原型代码中未检测到调试浮窗状态标识 '{marker}'")
 
     return errors
 
 
+def validate_task_dag(data: dict[str, Any]) -> list[str]:
+    """S4 TASK DAG：结构、写范围、依赖存在性与零环校验。"""
+    errors: list[str] = _schema_errors(data, "task-dag")
+    if errors:
+        return errors
+
+    tasks = data.get("tasks") or []
+    task_ids: set[str] = set()
+    for task in tasks:
+        task_id = task.get("id")
+        if not _non_empty_str(task_id):
+            errors.append("[TASK DAG] 存在空 TASK id")
+            continue
+        if task_id in task_ids:
+            errors.append(f"[TASK DAG] 重复的 TASK id: {task_id}")
+        task_ids.add(task_id)
+        if not _non_empty_str(task.get("role")):
+            errors.append(f"[TASK DAG] TASK '{task_id}' 缺少 role")
+        if not _non_empty_str(task.get("check_profile")):
+            errors.append(f"[TASK DAG] TASK '{task_id}' 缺少 check_profile")
+        write_paths = task.get("write_paths") or []
+        if not isinstance(write_paths, list) or len(write_paths) == 0 or not all(_non_empty_str(path) for path in write_paths):
+            errors.append(f"[TASK DAG] TASK '{task_id}' 缺少有效的 write_paths")
+
+    in_degree: dict[str, int] = {task_id: 0 for task_id in task_ids}
+    adj: dict[str, list[str]] = {task_id: [] for task_id in task_ids}
+    for task in tasks:
+        task_id = task.get("id")
+        if task_id not in task_ids:
+            continue
+        for dependency in task.get("depends_on") or []:
+            if dependency not in task_ids:
+                errors.append(f"[TASK DAG] TASK '{task_id}' 依赖了不存在的任务 '{dependency}'")
+                continue
+            adj[dependency].append(task_id)
+            in_degree[task_id] += 1
+
+    queue = deque([task_id for task_id, degree in in_degree.items() if degree == 0])
+    visited = 0
+    while queue:
+        current = queue.popleft()
+        visited += 1
+        for next_task in adj[current]:
+            in_degree[next_task] -= 1
+            if in_degree[next_task] == 0:
+                queue.append(next_task)
+
+    if visited < len(task_ids):
+        cyclic = sorted([task_id for task_id, degree in in_degree.items() if degree > 0])
+        errors.append(f"[TASK DAG] S4 TASK DAG 零环校验失败: 检测到任务循环依赖 {cyclic}")
+
+    return errors
+
+
 def validate_design_manifest(data: dict[str, Any]) -> list[str]:
-    """Manifest Gate: Design Manifest 交接契约 + S4 TASK DAG 无环与 write_paths 校验."""
-    errors: list[str] = []
-    required_keys = (
-        "schema_version",
-        "workflow_version",
-        "module_id",
-        "change_class",
-        "program_manifest",
-        "spec_path",
-        "scope_status",
-        "covers",
-        "contract_refs",
-        "task_index",
-        "tasks",
-        "review",
-        "status",
-    )
-    for key in required_keys:
-        if key not in data:
-            errors.append(f"[Manifest] 缺少必填顶层字段: {key}")
+    """旧版 Design Manifest 兼容校验；新工作流不再产出该文件。"""
+    errors: list[str] = _schema_errors(data, "manifest")
     if errors:
         return errors
 
     if data.get("change_class") not in {"B", "C"}:
         errors.append(f"[Manifest] Design Manifest 仅适用于 Class B/C，当前: {data.get('change_class')}")
     if data.get("scope_status") != "locked":
-        errors.append(f"[Manifest] 模块范围未锁定: scope_status 必须为 'locked'，当前: {data.get('scope_status')}")
-
+        errors.append("[Manifest] 模块范围未锁定: scope_status 必须为 'locked'")
     covers = set(data.get("covers") or [])
     missing_covers = sorted(REQUIRED_DESIGN_COVERS - covers)
     if missing_covers:
@@ -396,65 +479,13 @@ def validate_design_manifest(data: dict[str, Any]) -> list[str]:
     if not _non_empty_str(review.get("reviewer_assignment")):
         errors.append("[Manifest] 缺少独立审查者标识: review.reviewer_assignment 不能为空")
 
-    # S4 TASK DAG validation
-    tasks = data.get("tasks") or []
-    if not isinstance(tasks, list) or len(tasks) == 0:
-        errors.append("[Manifest] S4 TASK DAG 不能为空")
-        return errors
-
-    task_ids: set[str] = set()
-    for t in tasks:
-        tid = t.get("id")
-        if not _non_empty_str(tid):
-            errors.append("[Manifest] 存在空 TASK id")
-            continue
-        if tid in task_ids:
-            errors.append(f"[Manifest] 重复的 TASK id: {tid}")
-        task_ids.add(tid)
-        if not _non_empty_str(t.get("role")):
-            errors.append(f"[Manifest] TASK '{tid}' 缺少 role")
-        if not _non_empty_str(t.get("check_profile")):
-            errors.append(f"[Manifest] TASK '{tid}' 缺少 check_profile")
-        wpaths = t.get("write_paths") or []
-        if not isinstance(wpaths, list) or len(wpaths) == 0 or not all(_non_empty_str(p) for p in wpaths):
-            errors.append(f"[Manifest] TASK '{tid}' 缺少有效的 write_paths（供多模块并发防冲突检查）")
-
-    in_degree: dict[str, int] = {tid: 0 for tid in task_ids}
-    adj: dict[str, list[str]] = {tid: [] for tid in task_ids}
-    for t in tasks:
-        tid = t.get("id")
-        if tid not in task_ids:
-            continue
-        for dep in t.get("depends_on") or []:
-            if dep not in task_ids:
-                errors.append(f"[Manifest] TASK '{tid}' 依赖了不存在的任务 '{dep}'")
-                continue
-            adj[dep].append(tid)
-            in_degree[tid] += 1
-
-    queue = deque([tid for tid, deg in in_degree.items() if deg == 0])
-    visited = 0
-    while queue:
-        curr = queue.popleft()
-        visited += 1
-        for nxt in adj[curr]:
-            in_degree[nxt] -= 1
-            if in_degree[nxt] == 0:
-                queue.append(nxt)
-
-    if visited < len(task_ids):
-        cyclic = sorted([tid for tid, deg in in_degree.items() if deg > 0])
-        errors.append(f"[Manifest] S4 TASK DAG 零环校验失败: 检测到任务循环依赖 {cyclic}")
-
+    errors.extend(validate_task_dag({"tasks": data.get("tasks", [])}))
     return errors
 
 
 def validate_change_brief(data: dict[str, Any]) -> list[str]:
-    """Class A Change Brief 校验."""
-    errors: list[str] = []
-    for key in ("schema_version", "workflow_version", "id", "change_class", "goal", "write_paths", "classification_review", "program_manifest", "status"):
-        if key not in data:
-            errors.append(f"[ChangeBrief] 缺少必填字段: {key}")
+    """Class A Change Brief 校验。"""
+    errors: list[str] = _schema_errors(data, "change-brief")
     if errors:
         return errors
 
@@ -462,29 +493,92 @@ def validate_change_brief(data: dict[str, Any]) -> list[str]:
         errors.append(f"[ChangeBrief] change_class 必须为 'A'，当前: {data.get('change_class')}")
     if not (isinstance(data.get("write_paths"), list) and len(data["write_paths"]) > 0):
         errors.append("[ChangeBrief] write_paths 不能为空")
-    cr = data.get("classification_review") or {}
-    if cr.get("status") != "confirmed" or not _non_empty_str(cr.get("reviewer_assignment")):
+    review = data.get("classification_review") or {}
+    if review.get("status") != "confirmed" or not _non_empty_str(review.get("reviewer_assignment")):
         errors.append("[ChangeBrief] 必须经独立 Reviewer 确认分级 (classification_review.status='confirmed' 且含 reviewer_assignment)")
     return errors
 
 
-def validate_dcr(data: dict[str, Any]) -> list[str]:
+def validate_dcr(
+    data: dict[str, Any],
+    expected_target: str | None = None,
+    expected_module_id: str | None = None,
+) -> list[str]:
     """DCR (Design Change Request) 跨工作流回退契约校验."""
-    errors: list[str] = []
-    for key in ("schema_version", "workflow_version", "id", "target", "source_workflow", "source_stage", "finding", "evidence", "current_manifest_version", "impacted_module_ids", "expected_outcome", "status"):
-        if key not in data:
-            errors.append(f"[DCR] 缺少必填字段: {key}")
+    errors: list[str] = _schema_errors(data, "dcr")
     if errors:
         return errors
 
     target = data.get("target")
     if target not in {"module", "program"}:
         errors.append(f"[DCR] 非法 target: {target}")
+    if expected_target and target != expected_target:
+        errors.append(f"[DCR] target 必须为 {expected_target!r}，当前为 {target!r}")
     if target == "program" and not _non_empty_str(data.get("program_scenario")):
         errors.append("[DCR] target='program' 时必须指定 program_scenario")
-    if not (isinstance(data.get("impacted_module_ids"), list) and len(data["impacted_module_ids"]) > 0):
+    impacted = data.get("impacted_module_ids") or []
+    if not (isinstance(impacted, list) and len(impacted) > 0):
         errors.append("[DCR] impacted_module_ids 不能为空")
+    if expected_module_id and expected_module_id not in impacted:
+        errors.append(f"[DCR] impacted_module_ids 必须包含当前模块 {expected_module_id!r}")
     return errors
+
+
+def _project_root_for_module(module_dir: Path) -> Path:
+    return module_dir.parent.parent if module_dir.parent.name == "modules" else module_dir
+
+
+def _validate_spec(module_dir: Path) -> list[str]:
+    spec_path = module_dir / "SPEC.md"
+    if not spec_path.is_file():
+        return [f"[Readiness] 缺少 SPEC.md: {spec_path}"]
+    text = spec_path.read_text(encoding="utf-8", errors="ignore").strip()
+    if not text:
+        return ["[Readiness] SPEC.md 为空"]
+    if "TASK DAG" not in text:
+        return ["[Readiness] SPEC.md 缺少 TASK DAG 章节"]
+    return []
+
+
+def _validate_review(module_dir: Path) -> list[str]:
+    review_path = module_dir / "REVIEW.md"
+    if not review_path.is_file():
+        return [f"[Readiness] 缺少 REVIEW.md: {review_path}"]
+    fields: dict[str, str] = {}
+    for line in review_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+        if ":" in line:
+            key, value = line.split(":", 1)
+            fields[key.strip()] = value.strip()
+    errors: list[str] = []
+    for key in ("reviewer_assignment", "fresh_final_reviewer_assignment"):
+        if not fields.get(key):
+            errors.append(f"[Readiness] REVIEW.md 缺少非空 {key}")
+    if fields.get("status") != "PASS":
+        errors.append("[Readiness] REVIEW.md  status 必须为 PASS")
+    return errors
+
+
+def _validate_asset_board(module_dir: Path, module_id: str) -> list[str]:
+    project_root = _project_root_for_module(module_dir)
+    board_path = project_root / "ASSETS.md"
+    if not board_path.is_file():
+        return [f"[Readiness] 缺少 ASSETS.md: {board_path}"]
+    expected = f"modules/{module_id}".strip("/")
+    registered: set[str] = set()
+    for line in board_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+        stripped = line.strip()
+        if not stripped.startswith("|"):
+            continue
+        cells = [cell.strip() for cell in stripped.strip("|").split("|")]
+        if len(cells) != 3 or cells[0] in {"asset", ""} or set(cells[0]) <= {"-", ":"}:
+            continue
+        raw_path = cells[2].strip("`").replace("\\", "/").strip("/")
+        while raw_path.startswith("./"):
+            raw_path = raw_path[2:]
+        registered.add(raw_path)
+    if expected not in registered:
+        return [f"[Readiness] ASSETS.md 未登记模块目录: {expected}"]
+    return []
 
 
 def compute_readiness_stage1(
@@ -498,82 +592,97 @@ def compute_readiness_stage1(
     stale = False
 
     if change_class == "A":
-        cb_path = module_dir / "change-brief.json"
-        cb, errs = _load_json(cb_path)
-        if errs:
-            blockers.extend(errs)
-        else:
-            assert cb is not None
-            blockers.extend(validate_change_brief(cb))
-            pm = cb.get("program_manifest") or {}
-            if expected_program_baseline and pm.get("baseline_version") != expected_program_baseline:
+        brief_path = module_dir / "change-brief.json"
+        brief, errors = _load_json(brief_path)
+        blockers.extend(errors)
+        if brief is not None:
+            blockers.extend(validate_change_brief(brief))
+            if brief.get("status") != "ready_for_implementation":
+                blockers.append(
+                    f"[Readiness] Change Brief 状态为 {brief.get('status')!r}；只有 ready_for_implementation 才能签发"
+                )
+            baseline = (brief.get("program_manifest") or {}).get("baseline_version")
+            if expected_program_baseline and baseline != expected_program_baseline:
                 stale = True
                 blockers.append(
-                    f"[Readiness] 基线漂移 (stale): Change Brief 引用 Program 基线 {pm.get('baseline_version')} != 当前基线 {expected_program_baseline}"
+                    f"[Readiness] 基线漂移 (stale): Change Brief 引用 Program 基线 {baseline} != 当前基线 {expected_program_baseline}"
                 )
             if not blockers:
                 covered_concerns = [
-                    {"concern": "S1", "evidence_paths": [str(cb_path)]},
-                    {"concern": "S3", "evidence_paths": [str(cb_path)]},
+                    {"concern": "S1", "evidence_paths": [str(brief_path)]},
+                    {"concern": "S3", "evidence_paths": [str(brief_path)]},
                 ]
     else:
-        orca_data: dict[str, Any] | None = None
-
         scope_path = module_dir / "00-scope.json"
-        scope, errs = _load_json(scope_path)
-        blockers.extend(errs if errs else validate_gate_0(scope))  # type: ignore[arg-type]
+        scope, errors = _load_json(scope_path)
+        blockers.extend(errors)
+        routes: set[str] = set()
+        if scope is not None:
+            blockers.extend(validate_gate_0(scope))
+            routes = _enabled_routes(scope)
+            baseline = scope.get("programBaselineVersion")
+            if expected_program_baseline and baseline != expected_program_baseline:
+                stale = True
+                blockers.append(
+                    f"[Readiness] 基线漂移 (stale): 00-scope.json 引用 Program 基线 {baseline} != 当前基线 {expected_program_baseline}"
+                )
 
-        orca_path = module_dir / "01A-orca.json"
-        orca, errs = _load_json(orca_path)
-        if errs:
-            blockers.extend(errs)
-        else:
-            orca_data = orca
-            blockers.extend(validate_gate_1a(orca))  # type: ignore[arg-type]
+        orca_data: dict[str, Any] | None = None
+        contract_paths: dict[str, Path] = {}
+        if "01A" in routes:
+            orca_path = module_dir / "01A-orca.json"
+            contract_paths["01A"] = orca_path
+            orca, errors = _load_json(orca_path)
+            blockers.extend(errors)
+            if orca is not None:
+                orca_data = orca
+                blockers.extend(validate_gate_1a(orca))
 
-        flow_path = module_dir / "01B-flow.json"
-        flow, errs = _load_json(flow_path)
-        if errs:
-            blockers.extend(errs)
-        else:
-            f_errs, _ = validate_gate_1b(flow, orca_data=orca_data)  # type: ignore[arg-type]
-            blockers.extend(f_errs)
+        if "01B" in routes:
+            flow_path = module_dir / "01B-flow.json"
+            contract_paths["01B"] = flow_path
+            flow, errors = _load_json(flow_path)
+            blockers.extend(errors)
+            if flow is not None:
+                flow_errors, _ = validate_gate_1b(flow, orca_data=orca_data)
+                blockers.extend(flow_errors)
 
-        ux_path = module_dir / "01C-ux.json"
-        ux, errs = _load_json(ux_path)
-        blockers.extend(errs if errs else validate_gate_1c(ux, orca_data=orca_data))  # type: ignore[arg-type]
+        if "01C" in routes:
+            ux_path = module_dir / "01C-ux.json"
+            contract_paths["01C"] = ux_path
+            ux, errors = _load_json(ux_path)
+            blockers.extend(errors)
+            if ux is not None:
+                blockers.extend(validate_gate_1c(ux, orca_data=orca_data))
 
         audit_path = module_dir / "audit-report.json"
-        audit, errs = _load_json(audit_path)
-        if errs:
-            blockers.extend(errs)
-        else:
-            assert audit is not None
+        audit, errors = _load_json(audit_path)
+        blockers.extend(errors)
+        if audit is not None:
             blockers.extend(validate_gate_3(audit))
             if audit.get("overallStatus") != "PASS":
                 blockers.append("[Readiness] 16 条完备性审计尚未 PASS")
 
-        dm_path = module_dir / "design-manifest.json"
-        dm, errs = _load_json(dm_path)
-        if errs:
-            blockers.extend(errs)
-        else:
-            assert dm is not None
-            blockers.extend(validate_design_manifest(dm))
-            pm = dm.get("program_manifest") or {}
-            if expected_program_baseline and pm.get("baseline_version") != expected_program_baseline:
-                stale = True
-                blockers.append(
-                    f"[Readiness] 基线漂移 (stale): Design Manifest 引用 Program 基线 {pm.get('baseline_version')} != 当前基线 {expected_program_baseline}"
-                )
+        spec_path = module_dir / "SPEC.md"
+        review_path = module_dir / "REVIEW.md"
+        task_dag_path = module_dir / "task-dag.json"
+        blockers.extend(_validate_spec(module_dir))
+        blockers.extend(_validate_review(module_dir))
+        task_dag, errors = _load_json(task_dag_path)
+        blockers.extend(errors)
+        if task_dag is not None:
+            blockers.extend(validate_task_dag(task_dag))
+        if scope is not None:
+            blockers.extend(_validate_asset_board(module_dir, str(scope.get("moduleId", ""))))
 
         if not blockers:
+            enabled_paths = [str(path) for path in contract_paths.values()]
             covered_concerns = [
                 {"concern": "S1", "evidence_paths": [str(scope_path)]},
-                {"concern": "S2", "evidence_paths": [str(orca_path), str(flow_path), str(ux_path)]},
-                {"concern": "S3", "evidence_paths": [str(orca_path), str(flow_path)]},
-                {"concern": "S4", "evidence_paths": [str(dm_path)]},
-                {"concern": "S5", "evidence_paths": [str(audit_path), str(dm_path)]},
+                {"concern": "S2", "evidence_paths": enabled_paths},
+                {"concern": "S3", "evidence_paths": enabled_paths},
+                {"concern": "S4", "evidence_paths": [str(task_dag_path), str(spec_path)]},
+                {"concern": "S5", "evidence_paths": [str(audit_path), str(review_path), str(spec_path)]},
             ]
 
     if stale:
@@ -597,13 +706,15 @@ def main() -> int:
     parser.add_argument(
         "--gate",
         required=True,
-        choices=["0", "1A", "1B", "1C", "3", "4", "manifest", "dcr", "readiness", "all"],
-        help="要校验的门禁编号（或 manifest / dcr / readiness / all）",
+        choices=["0", "1A", "1B", "1C", "3", "4", "manifest", "dcr", "readiness", "task-dag", "spec", "assets", "all"],
+        help="要校验的门禁编号（或 manifest / dcr / readiness / task-dag / spec / assets / all）",
     )
     parser.add_argument("--dir", required=True, help="模块产物目录路径，如 modules/03A-L1a-catalog")
     parser.add_argument("--change-class", choices=["A", "B", "C"], default="B", help="Readiness 校验使用的变更分级")
     parser.add_argument("--program-baseline-version", default=None, help="当前上游 Program Manifest 基线版本（用于检测 stale 漂移）")
     parser.add_argument("--dcr-file", default=None, help="指定 DCR JSON 路径（默认 <dir>/dcr.json）")
+    parser.add_argument("--expected-target", choices=["module", "program"], default=None, help="DCR 目标类型必须匹配")
+    parser.add_argument("--expected-module-id", default=None, help="DCR impacted_module_ids 必须包含当前模块")
     parser.add_argument("--out", default=None, help="将 Readiness 阶段一计算结果写入指定 JSON 文件")
     args = parser.parse_args()
 
@@ -623,7 +734,11 @@ def main() -> int:
     if args.gate == "dcr":
         dcr_path = Path(args.dcr_file) if args.dcr_file else module_dir / "dcr.json"
         data, errs = _load_json(dcr_path)
-        all_errors = errs if errs else validate_dcr(data)  # type: ignore[arg-type]
+        all_errors = errs if errs else validate_dcr(  # type: ignore[arg-type]
+            data,
+            expected_target=args.expected_target,
+            expected_module_id=args.expected_module_id,
+        )
         if all_errors:
             print(f"GATE CHECK FAILED ({len(all_errors)} errors):")
             for err in all_errors:
@@ -632,7 +747,30 @@ def main() -> int:
         print(f"GATE CHECK PASSED: gates=dcr file={dcr_path}")
         return 0
 
-    gates_to_run = ["0", "1A", "1B", "1C", "3", "manifest", "4"] if args.gate == "all" else [args.gate]
+    if args.gate in {"spec", "assets"}:
+        if args.gate == "spec":
+            all_errors = _validate_spec(module_dir)
+        else:
+            scope, errs = _load_json(module_dir / "00-scope.json")
+            all_errors = errs if errs else _validate_asset_board(module_dir, str(scope.get("moduleId", "")))  # type: ignore[union-attr]
+        if all_errors:
+            print(f"GATE CHECK FAILED ({len(all_errors)} errors):")
+            for err in all_errors:
+                print(f"  - {err}")
+            return 1
+        print(f"GATE CHECK PASSED: gates={args.gate} dir={module_dir}")
+        return 0
+
+    if args.gate == "all":
+        scope, scope_errors = _load_json(module_dir / "00-scope.json")
+        routes = _enabled_routes(scope) if scope is not None else set()
+        gates_to_run = ["0"]
+        gates_to_run.extend(route for route in ("01A", "01B", "01C") if route in routes)
+        gates_to_run.extend(["3", "task-dag", "spec", "assets"])
+        if (module_dir / "prototype").exists():
+            gates_to_run.append("4")
+    else:
+        gates_to_run = [args.gate]
 
     all_errors: list[str] = []
     orca_cache: dict[str, Any] | None = None
@@ -670,6 +808,14 @@ def main() -> int:
         elif g == "manifest":
             data, errs = _load_json(module_dir / "design-manifest.json")
             all_errors.extend(errs if errs else validate_design_manifest(data))  # type: ignore[arg-type]
+        elif g == "task-dag":
+            data, errs = _load_json(module_dir / "task-dag.json")
+            all_errors.extend(errs if errs else validate_task_dag(data))  # type: ignore[arg-type]
+        elif g == "spec":
+            all_errors.extend(_validate_spec(module_dir))
+        elif g == "assets":
+            scope, errs = _load_json(module_dir / "00-scope.json")
+            all_errors.extend(errs if errs else _validate_asset_board(module_dir, str(scope.get("moduleId", ""))))  # type: ignore[union-attr]
         elif g == "4":
             all_errors.extend(validate_gate_4(module_dir))
 

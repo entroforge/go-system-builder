@@ -1,187 +1,50 @@
-# L4 Workflow Completion、Readiness 与漂移
+# L4 工作流完成、目录级就绪与变更传播
 
 ## 1. 目的
 
-本篇定义工作流何时算完成、谁有权签发 Readiness、基线变化如何传播、多个 REQ 并发时如何协调。S0–S11 的关注点映射以 [L2 权威关注点表](../l2-workflows/README.md#3-权威关注点表)为唯一来源，本篇不重复定义。
+本篇定义任意独立专精工作流何时算完成、下游如何判断上游资产已就绪、上游变更如何传播，以及多任务并发时的隔离边界。S0–S11 的关注点映射以 [L2 权威关注点表](../l2-workflows/README.md#5-权威关注点表) 为唯一来源。
 
-本篇只定义蓝图设计，不规定具体 Schema、CLI、Hook 或命令实现。
+## 2. 工作流完成的两条硬条件
 
-## 2. Workflow Completion Contract
+不再引入跨工作流的 JSON Manifest 或全局状态机。一个专精工作流只有同时满足以下两条才算完成：
 
-每个工作流必须按 [L2 工作流声明模板](../l2-workflows/README.md#5-工作流声明模板)声明完成契约。工作流是否完成由契约判断，不由主会话印象或文件存在性判断。
+1. **目录内质量闭环**：该工作流自身的确定性门禁（`world.run`）与独立审查全部通过，且独立审查结论已落盘在资产目录内（作者不自证）。
+2. **完成看板收尾登记**：通过 `world.run` 调用 `tools/asset_board.py register`，将本次要交付下游的资产目录写入项目根目录的 [ASSETS.md](L4-asset-board.md)（退出码为 0）。
 
-Workflow Map 是所有工作流声明的汇总视图，持有：
+文件落盘但未登记到 `ASSETS.md`，视为**未完成**；下游只读 `ASSETS.md`，不扫描仓库猜测目录位置。自由沉淀（如 S0 定界或 `docs/01-foundation/` 公共技术基线）在对话收尾时同样调用该命令登记。
 
-| 字段 | 含义 |
-| --- | --- |
-| `id` | 稳定工作流标识 |
-| `applicability` | `always` / `project.has_ui` / `per REQ` / `only after readiness` |
-| `depends_on` | 必须完成的前置工作流 |
-| `inputs` / `outputs` | 精确位置和用途 |
-| `covers` | 覆盖的 S 标签 |
-| `done_when` | 完成条件 |
-| `evidence` | 完成证据类型 |
-| `change_class` | 适用的变更级别 |
-| `next` | 正常后继 |
+## 3. 目录级就绪核对（无集中式 Readiness 文件）
 
-Workflow Map 的物理载体是实现决策，不在蓝图阶段指定。
+下游消费上游资产时，不依赖独立的全局 `readiness-decision.json`，而是直接按三步核对真实资产：
 
-## 3. Readiness 两阶段签发
+1. **查索引**：读项目根目录 `ASSETS.md`，找到所需资产的 `path`（没有对应行即视为未就绪，退回产出工作流补齐）。
+2. **查原文与审查说明**：打开该 `path`，直接读取规格正文与目录内的独立审查结论（如 `audit-report.json` 或短说明），确认无未处置阻塞项。
+3. **跑消费前门禁**：在进入跨子系统拆单（`agentic-delivery-planner`）前，由只读 `cross-subsystem-auditor` 核对跨目录一致性（C1–C8），并由零 Token 确定性脚本校验 `issues-plan.json` 的 DAG、锚点与写路径隔离。
 
-Readiness Decision 不是 Architect 手写的状态，而是两阶段产物。
+## 4. 变更分级与完成深度
 
-### 3.1 阶段一：确定性计算
-
-由工作流脚本内的确定性逻辑执行，不涉及模型判断。输入：
-
-- Workflow Map；
-- 各前置工作流的 Manifest 及版本；
-- 当前 REQ 的 Change Class；
-- 产物存在性和版本一致性；
-- L2 权威关注点表中该 Change Class 要求覆盖的 S 标签及其证据；
-- 未处置 blocker。
-
-输出是一份派生结果：`ready` / `not_ready` / `blocked` / `stale`，以及精确缺口列表。
-
-### 3.2 阶段二：独立签发
-
-由 `Readiness Verifier` 执行。它是独立上下文，不能是本 REQ 的 Architect 或任何设计作者。它不重做计算，只核对：
-
-- 计算输入是否真实（产物存在、版本一致、审查报告确实由独立 Reviewer 产出）；
-- 覆盖证据是否对应真实产物，而非空壳；
-- blocker 是否如实列出；
-- Change Class 是否与实际影响范围一致。
-
-核对通过则签发，不通过则拒绝并返回精确缺口。
-
-### 3.3 职责分离
-
-| 角色 | 在 Readiness 中的职责 | 不能做 |
+| 变更级别 | 设计态完成要求 | 执行态（Issue + CI/CD）完成要求 |
 | --- | --- | --- |
-| Solution Architect | 提供输入：Design Manifest、产物、Change Class 建议 | 参与计算或签发 |
-| 确定性计算 | 派生结果 | 做专业判断 |
-| Readiness Verifier | 核对并签发 | 修改设计、补写产物 |
-| 主会话 | 消费已签发的 Decision | 自行判定就绪 |
+| **Class A 局部修正** | 跳过完整子系统重设；在受影响资产目录写明变更短说明（或在 Issue 中附带轻量变更边界） | 按 T1/T2 难度拼装执行积木，通过单测、审查与 CI |
+| **Class B 子系统功能演进** | 对应子系统专精工作流通过自身门禁与独立审查并登记 `ASSETS.md`；`agentic-delivery-planner` 拆解并幂等提单 | 按 T2/T3 难度现场拼装执行积木，通过强检查、独立验证与 CI |
+| **Class C 公共基线变更** | 经人工确认更新基线目录并写入破坏性变更短说明；受影响子系统重读目录修订并重新拆单同步 | 挂起受影响活跃 Issue，待锚点更新后按 T4 底线（含安全/迁移审计与人工闸口）完成 |
 
-### 3.4 Decision 内容
+## 5. 上游变更传播（无版本链，目录即事实）
 
-签发的 Readiness Decision 至少记录：
+`ASSETS.md` 不保存版本号或 `supersedes` 链，变更传播遵循极简原则：
 
-- 当前 REQ 和 Change Class；
-- 消费的 Program Manifest、Design Manifest 或 Change Brief 的版本；
-- 前置工作流完成状态；
-- 覆盖的 S 标签及证据路径；
-- TASK、检查 profile、人工决定；
-- 计算规则版本、签发者 Assignment ID；
-- blockers；
-- 状态：`ready` / `not_ready` / `blocked` / `waiting_human` / `stale` / `superseded`。
+1. **目录原地演进 + 变更短说明**：上游资产发生实质或破坏性变更时，直接更新该资产目录内容，并在目录内写一份简短变更说明（写清改了什么、破坏了什么假设）。`ASSETS.md` 上的那一行仍指向同一目录。
+2. **下游重读与锚点核验**：受影响的子系统重读上游目录并修订自身规格；`agentic-delivery-planner` 重跑 Gate 1 会自动检测既有 `issues-plan.json` 中失效的 `docs_anchors`。
+3. **按 `plan_key` 幂等更新活跃 Issue**：交付规划工作流基于稳定的 `plan_key` 更新受影响的活跃 Issue 正文与锚点，不重复建单，也不影响未受波及的 Issue。
 
-## 4. 变更级别与 Readiness
+## 6. 多任务并发隔离
 
-不同 Change Class 的 Readiness 检查不同的工作流组合和关注点：
+废止单 REQ 范式后，多 Agent 并发的最小隔离单位是 **Issue**：
 
-| Change Class | 必须完成的前置工作流 | 必须覆盖的 S 标签 |
-| --- | --- | --- |
-| A 局部修正 | [Change Brief 工作流](../l2-workflows/L2-change-brief.md) | S1（引用现有 REQ）、S3（引用现有契约）、S6、S7、S10 |
-| B 受限功能 | Program Assembly、Requirement Design | S1–S11 |
-| C 基线变更 | 相关 Program 场景、Program Assembly、Requirement Design | S0–S11 |
+- 每个 Issue 在 `issues-plan.json` 中显式声明精确的 `write_paths`（禁止 `.` / `*` 通配）；
+- 同一个 Milestone 内没有前后 `depends_on` 关系的并发 Issue，由确定性门禁（Gate 2）强制校验 `write_paths` 不存在目录前缀重叠；
+- 执行层 Coding Agent 在各自隔离的 Git 分支 / Worktree 中按 `write_paths` 边界开发，通过 PR/MR + CI 串行合入主干。
 
-分级错误是流程 Finding。Class A 的 Change Brief 若在 Implementation 中被发现改变了契约或共享基线，必须停止并升级为 Class B 或 C。
+## 7. 例外处理
 
-## 5. 漂移传播
-
-### 5.1 版本链
-
-每个 Manifest 记录它消费的上游版本：
-
-- Scenario Manifest 记录输入场景的版本；
-- Program Manifest 记录全部场景版本；
-- Design Manifest 记录 Program Manifest 版本；
-- Implementation Manifest 记录 Design Manifest 或 Change Brief 版本，以及 Program Manifest 版本；
-- Readiness Decision 记录全部消费版本；
-- 每个 Manifest 记录 `workflow_version`，即产出它的工作流脚本版本。
-
-### 5.2 受影响判定
-
-上游升版时，由 Program Assembly 的 Compute Impact 阶段计算受影响 REQ：
-
-- 直接引用了变更场景产物的 REQ；
-- `write_paths` 与变更范围重叠的 REQ；
-- 依赖这些 REQ 的其他 REQ。
-
-### 5.3 失效与重签
-
-受影响 REQ 的 Readiness Decision 标记 `stale`。Implementation 的 Readiness Gate 拒绝 `stale` 的 Decision。重新签发前，受影响 REQ 必须重新运行 Requirement Design 的受影响局部阶段。
-
-工作流脚本升版（amend 改变了控制流或 prompt）时，产出的 Manifest 记录新 `workflow_version`；已有 Manifest 不自动失效，但 Readiness Verifier 核对时必须确认版本差异不影响当前基线。
-
-## 6. 多 REQ 并发
-
-多个 REQ 同时处于 Requirement Design 或 Implementation 时：
-
-- REQ Portfolio 为每个 REQ 声明预期 `write_paths`；
-- Readiness Gate 检查其他活跃 REQ 的 Implementation Manifest，`write_paths` 重叠的 REQ 必须串行化，或由 Architect 合并为一个 REQ；
-- 一个 REQ 的 Build 不修改另一个活跃 REQ 已锁定的产物；
-- 共享契约变更通过 DCR `target: program` 回退，由 Assembly 统一计算受影响 REQ，而不是由单个 REQ 自行通知。
-
-## 7. 前置输入查找顺序
-
-1. Workflow Map：确认当前工作流、Change Class 和前置；
-2. 项目事实：`docs/project.yaml` 与项目地图；
-3. Program Manifest 及场景产物；
-4. Design Manifest 或 Change Brief；
-5. Readiness Decision；
-6. TASK 文件。
-
-缺失处理：返回 Workflow Map 指定的前置工作流；不猜相邻路径；不创建空占位文件；不用旧版本冒充当前基线；不把“文件存在”当作“工作流完成”。
-
-## 8. 就绪目录
-
-Readiness Decision 签发时，Class B/C 的目标项目至少应具有：
-
-```text
-docs/
-  project.yaml
-  project-map.md
-  handoff/
-    program-manifest.json
-    design-manifest.json
-    readiness-decision.json
-    program/
-      scenarios/
-        charter.json
-        architecture.json
-        ui-design-system.json          # 适用时
-        prototypes.json                # 适用时
-        shared-contracts.json
-        req-portfolio.json
-  requirements/
-    REQ-<id>.md
-  architecture/
-  design/
-  dev/
-    contracts/
-    tasks/
-      index-REQ-<id>.md
-  reports/
-    review/
-      verify-design-spec-consistency.json
-      verify-design-task-executability.json
-```
-
-Class A 只需：现有 REQ 和契约、`change-brief.json`、`readiness-decision.json`。
-
-目录形态是设计目标，不表示当前已经实现。
-
-## 9. 例外
-
-例外不能是口头“先做一点”。必须存在正式例外记录，至少包含：REQ 和适用范围、跳过的工作流或关注点、原因、批准人、风险、证据路径。没有正式例外记录时，Readiness Verifier 不得签发。
-
-## 10. 非目标
-
-- 不规定具体文件格式或 Schema；
-- 不引入 CLI、Hook 或自定义状态机；
-- 不自动批准工作流；
-- 不替代专业审查；
-- 不把 Readiness 当作发布授权；
-- 不恢复 S0–S11 全局阶段游标。
+任何跳过既定门禁、审查或强制拆单规则的例外（例如保留 `L/XL` 大单的 `split_waiver_reason`），必须在对应产物或资产目录中留下明确书面记录（含原因、风险与批准人），并经人工确认；口头“先做一点”不构成合法例外。

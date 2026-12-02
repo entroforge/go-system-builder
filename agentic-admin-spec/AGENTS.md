@@ -4,13 +4,13 @@
 
 ## 1. 仓库目录与职责边界
 
-- `blueprint/`：**只读权威方法论蓝图（00 ~ 03B）**。严禁在此目录写入具体业务模块产出或运行时脚本；若实战发现规则盲区，须先修订蓝图再同步运行时。
-- `schemas/`：10 份 JSON Schema 契约（5 份模块内中间契约 + 5 份跨工作流 `Design Manifest` / `Readiness Decision` / `Prototype Manifest` / `Change Brief` / `DCR`）。
-- `scripts/`：确定性门禁校验脚本（Gate 0 ~ Gate 4、S4 TASK DAG、Readiness 阶段一）与自测用例。
+- `blueprint/`：**只读权威方法论蓝图（00 ~ 03C）**。严禁在此目录写入具体业务模块产出或运行时脚本；若实战发现规则盲区，须先修订蓝图再同步运行时。
+- `schemas/`：模块实际消费的 JSON Schema 契约（00/01A/01B/01C/audit/task-dag/change-brief/dcr 等）；旧 Design/Readiness/Prototype Manifest Schema 仅保留为历史兼容。
+- `scripts/`：确定性门禁校验脚本（Gate 0 ~ Gate 4、TASK DAG、Readiness 阶段一）与自测用例。
 - `tools/workflow-kit/`：纯 TS 路由核心与内联构建器（`build.py` 生成 `.zcode/workflows/*.dwf.ts` 并支持 `--check` 防漂移）。
-- `.zcode/agents/`：9 个职责单一、权限隔离的专职子智能体定义（含 `confirmer` 与 `readiness-verifier`）。
+- `.zcode/agents/`：11 个职责单一、权限隔离的专职子智能体定义（含 Class A 作者/复核者、`confirmer` 与 `readiness-verifier`）。
 - `.zcode/workflows/`：ZCode 原生动态工作流脚本（`admin-module-design.dwf.ts`）。
-- `modules/<module-id>/`：具体业务模块的运行产出目录（如 `modules/03A-L1a-catalog/`），包含中间 JSON、融合规格书、图表源码、Manifest 与原型代码。
+- `modules/<module-id>/`：具体业务模块的运行产出目录（如 `modules/03A-L1a-catalog/`），包含中间 JSON、`SPEC.md`、`task-dag.json`、`REVIEW.md`、图表源码与原型代码；跨工作流只通过项目根目录 `ASSETS.md` 登记模块目录。
 
 ## 2. 不可违背的全局铁律
 
@@ -42,4 +42,6 @@ python3 scripts/validate_gates.py --gate all --dir modules/<module-id>
 python3 scripts/test_gates.py -v
 python3 scripts/test_workflow_audit.py -v
 python3 scripts/audit_workflow_design.py
+python3 tools/workflow-kit/build.py --check
+node --experimental-strip-types --test tools/workflow-kit/admin-route-core.test.ts
 ```

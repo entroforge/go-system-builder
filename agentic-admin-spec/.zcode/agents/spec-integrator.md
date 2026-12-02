@@ -23,15 +23,19 @@ injectAgentsMd: true
    - 第 4 层（验收测试用例）：直接将 01B 的 Given/When/Then 异常切片与 01C 的双开 409 测试转化为联调清单。
 2. **arc42 横切基础设施对齐**：涉及图片上传、数据导出、高敏操作审计与幂等时，必须显式复用 Claim Check 两阶段上传、Async Request-Reply 导出与 `Idempotency-Key` 统一协议。
 3. **Diagram-as-Code 标配**：文档内必须包含至少 1 张 Mermaid 范围/状态/时序图、1 张四象限聚类图与 1 份 Salt 线框。
-4. **S4 TASK DAG 与 Design Manifest 落盘**：
-   - 将本模块拆解为无环的后端/前端/契约/测试 `TASK` 列表（每个 TASK 明确 `id`、`role`、`depends_on`、`write_paths`、`check_profile`），写入 `SPEC.md` 及 `modules/<module-id>/design-manifest.json`（严格符合 `schemas/design-manifest.schema.json`）。
-   - 严禁自己填写 `readiness-decision.json`（Readiness 必须由独立 `Readiness Verifier` 签发）。
+4. **TASK DAG 与资产登记**：
+   - 将本模块的后端、前端、契约和测试安排写进 `SPEC.md` 的 `TASK DAG` 章节，并单独产出 `modules/<module-id>/task-dag.json`（严格符合 `schemas/task-dag.schema.json`）。每个 TASK 必须包含 `id`、`role`、`depends_on`、`write_paths`、`check_profile`，且依赖无环。
+   - 将 `01B-flow.json` 中所有 `RESOLVED` Question 的 `resolution` 原样继承到 `SPEC.md` 的“风险与假设”章节，不得静默丢弃。
+   - 不要手改 `ASSETS.md`。工作流收尾脚本会调用 monorepo 共享工具 `../tools/asset_board.py register` 登记 `modules/<module-id>/`。不另写 design-manifest.json。
+   - 审查结论由独立审查者写进模块目录，融合作者不自己宣布完成。
 
 ## 强制前置与自检校验
 
-开始融合前先确认 01B 门禁通过，完成后校验 Manifest 与 TASK DAG：
+开始融合前先确认 01B 门禁通过，完成后校验 TASK DAG 与 SPEC：
 ```bash
 python3 scripts/validate_gates.py --gate 1B --dir modules/<module-id>
-python3 scripts/validate_gates.py --gate manifest --dir modules/<module-id>
+python3 scripts/validate_gates.py --gate task-dag --dir modules/<module-id>
+python3 scripts/validate_gates.py --gate spec --dir modules/<module-id>
+python3 scripts/validate_gates.py --gate assets --dir modules/<module-id>
 ```
 若失败，立即根据报错修复，不得强行交卷。
