@@ -193,12 +193,11 @@ VALID_AUDIT = {
 VALID_DESIGN_MANIFEST = {
     "schema_version": "1.0",
     "workflow_version": "2",
-    "req_id": "REQ-001",
     "module_id": "03A-L1a-catalog",
     "change_class": "B",
     "program_manifest": {"path": "docs/handoff/program-manifest.json", "baseline_version": "1"},
-    "req_path": "modules/03A-L1a-catalog/SPEC.md",
-    "req_status": "locked",
+    "spec_path": "modules/03A-L1a-catalog/SPEC.md",
+    "scope_status": "locked",
     "covers": ["S1", "S2", "S3", "S4", "S5"],
     "architecture_refs": ["modules/03A-L1a-catalog/diagrams/schema.dbml"],
     "contract_refs": ["modules/03A-L1a-catalog/01A-orca.json", "modules/03A-L1a-catalog/01B-flow.json"],
@@ -252,16 +251,15 @@ class GateValidatorTests(unittest.TestCase):
         errs = validate_gate_1a(missing_l2)
         self.assertTrue(any("三端归属尺失败" in e for e in errs))
 
-    def test_gate_1b_valid_open_question_and_missing_slice(self) -> None:
-        errs, open_qs = validate_gate_1b(VALID_FLOW, orca_data=VALID_ORCA, require_questions_closed=True)
+    def test_gate_1b_valid_and_missing_slice(self) -> None:
+        errs, open_qs = validate_gate_1b(VALID_FLOW, orca_data=VALID_ORCA)
         self.assertEqual(errs, [])
         self.assertEqual(open_qs, [])
 
-        with_open_q = copy.deepcopy(VALID_FLOW)
-        with_open_q["exampleMapping"][0]["questions"][0]["status"] = "OPEN"
-        errs, open_qs = validate_gate_1b(with_open_q, orca_data=VALID_ORCA, require_questions_closed=True)
-        self.assertEqual(len(open_qs), 1)
-        self.assertTrue(any("零未决问题尺失败" in e for e in errs))
+        missing_slice = copy.deepcopy(VALID_FLOW)
+        missing_slice["exceptionSlices"].pop()
+        errs, _ = validate_gate_1b(missing_slice, orca_data=VALID_ORCA)
+        self.assertTrue(any("异常四维穷举尺失败" in e for e in errs))
 
     def test_gate_1c_valid_and_subobject_in_nav(self) -> None:
         self.assertEqual(validate_gate_1c(VALID_UX, orca_data=VALID_ORCA), [])
@@ -306,25 +304,25 @@ class GateValidatorTests(unittest.TestCase):
         self.assertTrue(any("write_paths" in e for e in errs))
 
     def test_dcr_validation(self) -> None:
-        valid_req_dcr = {
+        valid_mod_dcr = {
             "schema_version": "1.0",
             "workflow_version": "2",
             "id": "DCR-001",
-            "target": "requirement",
+            "target": "module",
             "program_scenario": None,
             "source_workflow": "implementation",
             "source_stage": "verify",
             "finding": "退款幂等单号规则缺失",
             "evidence": ["reports/verify-01.json"],
             "current_manifest_version": "1",
-            "impacted_req_ids": ["REQ-001"],
+            "impacted_module_ids": ["03A-L1a-catalog"],
             "impact_scope": "01B-flow",
             "expected_outcome": "补齐退款幂等单号与超时重试切片",
             "status": "open",
         }
-        self.assertEqual(validate_dcr(valid_req_dcr), [])
+        self.assertEqual(validate_dcr(valid_mod_dcr), [])
 
-        bad_prog_dcr = copy.deepcopy(valid_req_dcr)
+        bad_prog_dcr = copy.deepcopy(valid_mod_dcr)
         bad_prog_dcr["target"] = "program"
         errs = validate_dcr(bad_prog_dcr)
         self.assertTrue(any("program_scenario" in e for e in errs))
@@ -355,7 +353,7 @@ class GateValidatorTests(unittest.TestCase):
                 "change_class": "A",
                 "goal": "修正商品列表空态提示文案",
                 "reason": "运营反馈提示不清",
-                "referenced_req_ids": ["REQ-001"],
+                "referenced_module_ids": ["03A-L1a-catalog"],
                 "referenced_contracts": ["modules/03A-L1a-catalog/01C-ux.json"],
                 "impacted_areas": ["product-worklist"],
                 "write_paths": ["web/src/pages/products/index.tsx"],

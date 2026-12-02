@@ -17,7 +17,8 @@
 │   └── 02C-Agent 原型推导与强约束规范.md
 └── 03-动态工作流架构：ZCode 编排蓝图与落地计划/
     ├── 03A-ZCode 动态工作流总体架构与阶段编排规范.md
-    └── 03B-动态工作流分阶段落地路线图与验收标准.md
+    ├── 03B-动态工作流分阶段落地路线图与验收标准.md
+    └── 03C-工作流设计静态验证与架构审查机制.md
 ```
 
 ## 标准执行流水线
@@ -31,6 +32,7 @@
    - `02A`：四层工程拼装协议（DDL / REST API / 页面原型 / 测试用例）+ arc42 横切基建 + 16 条完备性审计。
    - `02B`：Diagram-as-Code 与可执行逻辑验证工具链（Mermaid / D2 / Stately XState / DBML / dependency-cruiser / Storybook）。
    - `02C`：容器定量路由、SDUI 控件字典、组件白名单禁令与六态可测 Seed Data 契约。
-4. **动态工作流编排与体系适配（`03A` / `03B`）**：
-   - `03A`：对接多工作流工程体系（作为后台域对 Requirement Design / Prototype Design 的领域特化）、L2 完成契约声明、Change Class (A/B/C) 分级、ZCode 原生 `.dwf.ts` 契约与 `workflow-kit` 内联构建、原生 `Escalation`、Persona 双重身份、三层交叉审查（Reviewer / Confirmer / Fresh Final Reviewer）、两阶段 Readiness 签发与 Handoff Manifest / DCR 闭环。
+4. **动态工作流编排与设计审查（`03A` / `03B` / `03C`）**：
+   - `03A`：对接多工作流工程体系（作为后台域的前期模块整体设计与六态原型设计特化工作流）、L2 完成契约声明、Change Class (A/B/C) 分级、ZCode 原生 `.dwf.ts` 契约与 `workflow-kit` 内联构建、全自动无人工卡点编排、Persona 双重身份、三层交叉审查（Reviewer / Confirmer / Fresh Final Reviewer）、两阶段 Readiness 签发与 Handoff Manifest / DCR 闭环。
    - `03B`：M0 → M4 分阶段落地路线图、真实 ZCode 平台验收门禁、三级变更泛化验证与核心风险治理预案。
+   - `03C`：工作流设计静态验证与架构审查机制（R1 概念纯洁性、R2 ZCode 语法防漂移、R3 角色完整性、R4 门禁与 Schema 完整性、R5 蓝图同步）。

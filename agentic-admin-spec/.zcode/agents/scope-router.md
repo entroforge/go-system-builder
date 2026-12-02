@@ -28,6 +28,6 @@ python3 scripts/validate_gates.py --gate 0 --dir modules/<module-id>
 ```
 若未返回 `GATE CHECK PASSED`，必须根据报错修复并重试，直至通过。
 
-## Forbidden Actions & Escalation
+## Forbidden Actions & 模糊口径处理
 - 只写 `modules/<module-id>/00-scope.json`，不得修改 `blueprint/` 或其他阶段产物。
-- 如果需求边界模糊、无法确定本阶段演进台阶（`L1-a`~`L3`）或需要人工锁定 REQ 范围，必须直接 **escalate** 向主会话提问，严禁擅自臆断或伪造范围。
+- 如果需求边界存在模糊点，采用保守的最小闭环切片（将其余扩展划入 `outOfScopeList`），并在 `walkingSkeleton` 中显式记录保守假设，不中断流水线。

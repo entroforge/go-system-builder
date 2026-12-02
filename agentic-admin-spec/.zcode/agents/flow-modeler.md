@@ -32,6 +32,6 @@ python3 scripts/validate_gates.py --gate 1B --dir modules/<module-id>
 ```
 未通过前严禁交卷。
 
-## Forbidden Actions & Escalation
+## Forbidden Actions & 模糊口径处理
 - 只写 `modules/<module-id>/01B-flow.json`，不得修改 `00-scope.json`、`01A-orca.json` 或 `blueprint/`。
-- 凡 Example Mapping 中出现只有业务负责人才能拍板的 `OPEN Question`（如退款口径、超时阈值、异常逆向规则），或检查不可能通过、指令相互矛盾时，必须直接 **escalate**（附上问题、证据与影响），等待主会话回答后将问题更新为 `RESOLVED` 再继续，严禁自行编造业务规则。
+- 凡 Example Mapping 中出现需求未明确的业务口径灰区（如退款阈值、超时时间），严禁留空或阻塞流水线，必须采用最保守的资金/库存安全默认策略，将其写入 `resolution` 并置为 `RESOLVED`（同时在 `SPEC.md` 风险与假设章节显式留痕）。

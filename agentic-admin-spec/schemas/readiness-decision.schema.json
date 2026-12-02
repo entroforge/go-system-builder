@@ -7,7 +7,7 @@
   "required": [
     "schema_version",
     "workflow_version",
-    "req_id",
+    "module_id",
     "change_class",
     "consumed_manifests",
     "prerequisite_workflows",
@@ -22,8 +22,7 @@
   "properties": {
     "schema_version": { "type": "string", "minLength": 1 },
     "workflow_version": { "type": "string", "minLength": 1 },
-    "req_id": { "type": "string", "minLength": 2 },
-    "module_id": { "type": "string" },
+    "module_id": { "type": "string", "minLength": 2 },
     "change_class": { "type": "string", "enum": ["A", "B", "C"] },
     "consumed_manifests": {
       "type": "object",
@@ -55,7 +54,6 @@
         }
       }
     },
-    "human_decisions": { "type": "array", "items": { "type": "string" } },
     "calculation_rule_version": { "type": "string", "minLength": 1 },
     "verifier_assignment": {
       "type": "string",
@@ -65,7 +63,7 @@
     "blockers": { "type": "array", "items": { "type": "string" } },
     "status": {
       "type": "string",
-      "enum": ["ready", "not_ready", "blocked", "waiting_human", "stale", "superseded"]
+      "enum": ["ready", "not_ready", "blocked", "stale", "superseded"]
     },
     "supersedes": { "type": ["string", "null"] },
     "change_request_id": { "type": ["string", "null"] }

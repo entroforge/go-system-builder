@@ -1,15 +1,11 @@
 /* zcode-workflow
-description: 后台模块端到端设计工作流（对齐 go-system-builder：Change Class 分级、原生 Escalation、交叉审查、两阶段 Readiness 签发与六态原型）
-whenToUse: 收到后台系统模块需求或局部修正任务时运行。Class A 走轻量 Change Brief；Class B/C 走完整 00 定界 → 01A ORCA → 01B/01C 并发（遇未决问题原生 Escalation）→ S4 TASK DAG 融合 → 16 条交叉审查（含 Confirmer 与 Fresh Final Reviewer）→ 两阶段 Readiness 签发与可选六态原型。
+description: 后台模块全自动端到端设计工作流（Change Class 分级、三线并发推导、16 条交叉审查、两阶段 Readiness 签发与六态原型）
+whenToUse: 收到后台系统模块整体设计或局部修正任务时运行。Class A 走轻量 Change Brief；Class B/C 走全自动 00 定界 → 01A ORCA → 01B/01C 并发 → S4 TASK DAG 融合 → 16 条交叉审查（含 Confirmer 与 Fresh Final Reviewer）→ 两阶段 Readiness 签发与可选六态原型，全程无人工阻断卡点。
 args:
   moduleId:
     type: string
     description: 模块标识，如 "03A-L1a-catalog"，产物写入 modules/<moduleId>/
     required: true
-  reqId:
-    type: string
-    description: 需求编号，如 "REQ-001"，写入 Design Manifest 与 Readiness Decision
-    default: REQ-001
   stage:
     type: string
     description: 演进阶段，可选 "L1-a"、"L1-b"、"L2" 或 "L3"
@@ -28,7 +24,7 @@ args:
     default: ""
   dcrPath:
     type: string
-    description: 可选：触发本次重开的 target=requirement DCR 文件路径
+    description: 可选：触发本次重开的 target=module DCR 文件路径
     default: ""
   buildPrototype:
     type: boolean
@@ -112,16 +108,12 @@ function buildGateArgs(
   gate: string,
   moduleDir: string,
   extra?: {
-    requireQuestionsClosed?: boolean;
     changeClass?: string;
     programBaselineVersion?: string;
     outPath?: string;
   },
 ): string[] {
   const cmdArgs = ["scripts/validate_gates.py", "--gate", gate, "--dir", moduleDir];
-  if (extra?.requireQuestionsClosed) {
-    cmdArgs.push("--require-questions-closed");
-  }
   if (extra?.changeClass) {
     cmdArgs.push("--change-class", extra.changeClass);
   }
@@ -190,7 +182,7 @@ interface FinalReviewResult {
 
 interface ReadinessVerdict {
   /** 独立 Readiness Verifier 签发状态 */
-  status: "ready" | "not_ready" | "blocked" | "waiting_human" | "stale";
+  status: "ready" | "not_ready" | "blocked" | "stale";
   /** 若未通过，列出阻塞原因 */
   blockers: string[];
 }
@@ -203,7 +195,6 @@ interface PrototypeOutput {
 }
 
 const moduleId = String(args.moduleId ?? "03A-L1a-catalog");
-const reqId = String(args.reqId ?? "REQ-001");
 const stage = String(args.stage ?? "L1-a");
 const changeClass = String(args.changeClass ?? "B").toUpperCase();
 const requirement = String(args.requirement ?? "");
@@ -222,10 +213,9 @@ async function runGateWithRepair(
   gate: string,
   worker: Agent,
   targetFile: string,
-  extra?: { requireQuestionsClosed?: boolean },
 ): Promise<void> {
   for (let round = 0; round <= 2; round++) {
-    const res = await world.run("python3", buildGateArgs(gate, moduleDir, extra));
+    const res = await world.run("python3", buildGateArgs(gate, moduleDir));
     if (res.exitCode === 0) return;
     log(`Gate ${gate} 第 ${round + 1} 次未通过，回传修复`);
     if (round === 2) {
@@ -249,7 +239,7 @@ if (changeClass === "A") {
     formatAssignment({
       id: `CB-AUTHOR-${moduleId}`,
       role: "scope-router",
-      responsibility: `为 Class A 局部修正需求起草 ${moduleDir}/change-brief.json（严格符合 schemas/change-brief.schema.json）。若评估发现实际涉及契约、DDL、权限或状态机变更，立即 escalate 申请升级为 Class B/C。`,
+      responsibility: `为 Class A 局部修正需求起草 ${moduleDir}/change-brief.json（严格符合 schemas/change-brief.schema.json）。若评估发现实际涉及契约、DDL、权限或状态机变更，在 risks 中标明需升级为 Class B/C 并置 status="draft" 触发门禁拦截。`,
       inputs: ["schemas/change-brief.schema.json", `原始需求：${requirement}`],
       outputs: [`${moduleDir}/change-brief.json`],
       forbidden: ["严禁直接修改业务实现代码", "严禁将 Class B/C 基线变更伪装为 Class A"],
@@ -307,14 +297,13 @@ if (changeClass === "A") {
     title: `Class A Change Brief (${moduleId})`,
   });
   await artifact.file("readiness", `${moduleDir}/readiness-decision.json`, {
-    title: `Readiness Decision (${reqId})`,
+    title: `Readiness Decision (${moduleId})`,
     primary: isClassA,
   });
   report({ stage: "Class A Readiness", status: verdict.status, blockers: verdict.blockers });
 
   return {
     moduleId,
-    reqId,
     changeClass: "A",
     readinessStatus: verdict.status,
     blockers: verdict.blockers,
@@ -341,7 +330,7 @@ let scopeSummary = await scopeRouter.ask<ScopeSummary>(
   formatAssignment({
     id: `STAGE0-${moduleId}`,
     role: "scope-router",
-    responsibility: `为模块 ${moduleId}（reqId=${reqId}，演进阶段=${stage}，变更级别=Class ${changeClass}）产出 ${moduleDir}/00-scope.json。若需求边界模糊或需人工锁定 REQ，直接 escalate。`,
+    responsibility: `为模块 ${moduleId}（演进阶段=${stage}，变更级别=Class ${changeClass}）产出 ${moduleDir}/00-scope.json。若需求边界存在模糊点，采用保守的最小闭环切片并将显式假设写入 walkingSkeleton，不阻塞流水线。`,
     inputs: stage0Inputs,
     outputs: [`${moduleDir}/00-scope.json`],
     forbidden: ["严禁修改 blueprint/", "严禁留空 outOfScopeList 或保留循环依赖"],
@@ -381,7 +370,7 @@ if (scopeSummary.run01A) {
 }
 
 // ---------------------------------------------------------------------------
-// Stage 1b: 01B（强流程与状态机，遇 OPEN Question 原生 Escalation）∥ 01C（控盘交互）
+// Stage 1b: 01B（强流程与状态机）∥ 01C（控盘交互）并发推导
 // ---------------------------------------------------------------------------
 phase("Stage 1b (S2/S3): 01B 强流程与 01C 控盘交互并发推导");
 
@@ -396,7 +385,7 @@ if (scopeSummary.run01B) {
         formatAssignment({
           id: `STAGE1B-${moduleId}`,
           role: "flow-modeler",
-          responsibility: `产出 ${moduleDir}/01B-flow.json（Example Mapping、持久化/派生/正交状态三分法、Saga 补偿与四维异常切片）。凡遇到业务口径灰区，直接 escalate 向主会话确认后再将 Question 置为 RESOLVED，严禁自行编造规则。`,
+          responsibility: `产出 ${moduleDir}/01B-flow.json（Example Mapping、持久化/派生/正交状态三分法、Saga 补偿与四维异常切片）。遇到需求未明确的口径灰区，采用最保守的资金/库存安全默认策略写入 resolution 并置为 RESOLVED，同时在风险中留痕，不阻塞流水线。`,
           inputs: [
             `${moduleDir}/00-scope.json`,
             `${moduleDir}/01A-orca.json`,
@@ -405,12 +394,10 @@ if (scopeSummary.run01B) {
           ],
           outputs: [`${moduleDir}/01B-flow.json`],
           forbidden: ["严禁修改 00-scope.json 或 01A-orca.json", "严禁把派生状态写入 STORED 枚举"],
-          doneWhen: ["01B-flow.json 通过 Gate 1B 且全部 Question 已 RESOLVED"],
+          doneWhen: ["01B-flow.json 通过 Gate 1B 校验"],
         }),
       );
-      await runGateWithRepair("1B", flowModeler, `${moduleDir}/01B-flow.json`, {
-        requireQuestionsClosed: true,
-      });
+      await runGateWithRepair("1B", flowModeler, `${moduleDir}/01B-flow.json`);
       report({ stage: "Stage 1b (01B)", status: "PASS", artifact: `${moduleDir}/01B-flow.json` });
     })(),
   );
@@ -465,7 +452,7 @@ for (let iteration = 1; iteration <= maxReworkRounds + 1; iteration++) {
     formatAssignment({
       id: `STAGE2-r${iteration}-${moduleId}`,
       role: "spec-integrator",
-      responsibility: `融合 00/01A/01B/01C 产出 ${moduleDir}/SPEC.md、diagrams/ 及 ${moduleDir}/design-manifest.json（req_id=${reqId}，change_class=${changeClass}，含无环 S4 TASK DAG 与 write_paths；${programBaselineVersion ? `program_manifest.baseline_version="${programBaselineVersion}"` : "无项目级基线时显式声明 no_program_baseline"}；${dcrPath ? `关联 DCR ${dcrPath}` : "change_request_id=null"}）。`,
+      responsibility: `融合 00/01A/01B/01C 产出 ${moduleDir}/SPEC.md、diagrams/ 及 ${moduleDir}/design-manifest.json（module_id=${moduleId}，change_class=${changeClass}，含无环 S4 TASK DAG 与 write_paths；${programBaselineVersion ? `program_manifest.baseline_version="${programBaselineVersion}"` : "无项目级基线时显式声明 no_program_baseline"}；${dcrPath ? `关联 DCR ${dcrPath}` : "change_request_id=null"}）。`,
       inputs: [
         `${moduleDir}/00-scope.json`,
         `${moduleDir}/01A-orca.json`,
@@ -629,10 +616,10 @@ await artifact.file("spec", `${moduleDir}/SPEC.md`, {
   primary: !willBuildPrototype,
 });
 await artifact.file("design-manifest", `${moduleDir}/design-manifest.json`, {
-  title: `Design Manifest (${reqId})`,
+  title: `Design Manifest (${moduleId})`,
 });
 await artifact.file("readiness-decision", `${moduleDir}/readiness-decision.json`, {
-  title: `Readiness Decision (${reqId})`,
+  title: `Readiness Decision (${moduleId})`,
 });
 report({
   stage: "Stage 4 Readiness",
@@ -688,7 +675,6 @@ if (willBuildPrototype) {
 
 return {
   moduleId,
-  reqId,
   changeClass,
   specFile: `${moduleDir}/SPEC.md`,
   designManifest: `${moduleDir}/design-manifest.json`,

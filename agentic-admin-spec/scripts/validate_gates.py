@@ -177,9 +177,8 @@ def validate_gate_1a(data: dict[str, Any]) -> list[str]:
 def validate_gate_1b(
     data: dict[str, Any],
     orca_data: dict[str, Any] | None = None,
-    require_questions_closed: bool = False,
 ) -> tuple[list[str], list[dict[str, Any]]]:
-    """Gate 1B: 漂移反证尺 + 专属命令尺 + 四维异常切片 + 口径一致性 + 未决 Question 检查."""
+    """Gate 1B: 漂移反证尺 + 专属命令尺 + 四维异常切片 + 口径一致性检查."""
     errors: list[str] = []
     open_questions: list[dict[str, Any]] = []
 
@@ -193,11 +192,6 @@ def validate_gate_1b(
         for q in card.get("questions", []):
             if q.get("status") == "OPEN":
                 open_questions.append({"cta": card.get("cta"), **q})
-
-    if require_questions_closed and open_questions:
-        errors.append(
-            f"[Gate 1B] 零未决问题尺失败: 仍有 {len(open_questions)} 个未关闭的 Question，严禁进入融合或签发 Readiness"
-        )
 
     known_objects = (
         {o["name"] for o in orca_data.get("objects", []) if _non_empty_str(o.get("name"))}
@@ -367,12 +361,11 @@ def validate_design_manifest(data: dict[str, Any]) -> list[str]:
     required_keys = (
         "schema_version",
         "workflow_version",
-        "req_id",
         "module_id",
         "change_class",
         "program_manifest",
-        "req_path",
-        "req_status",
+        "spec_path",
+        "scope_status",
         "covers",
         "contract_refs",
         "task_index",
@@ -388,8 +381,8 @@ def validate_design_manifest(data: dict[str, Any]) -> list[str]:
 
     if data.get("change_class") not in {"B", "C"}:
         errors.append(f"[Manifest] Design Manifest 仅适用于 Class B/C，当前: {data.get('change_class')}")
-    if data.get("req_status") != "locked":
-        errors.append(f"[Manifest] 需求未锁定: req_status 必须为 'locked'，当前: {data.get('req_status')}")
+    if data.get("scope_status") != "locked":
+        errors.append(f"[Manifest] 模块范围未锁定: scope_status 必须为 'locked'，当前: {data.get('scope_status')}")
 
     covers = set(data.get("covers") or [])
     missing_covers = sorted(REQUIRED_DESIGN_COVERS - covers)
@@ -424,7 +417,7 @@ def validate_design_manifest(data: dict[str, Any]) -> list[str]:
             errors.append(f"[Manifest] TASK '{tid}' 缺少 check_profile")
         wpaths = t.get("write_paths") or []
         if not isinstance(wpaths, list) or len(wpaths) == 0 or not all(_non_empty_str(p) for p in wpaths):
-            errors.append(f"[Manifest] TASK '{tid}' 缺少有效的 write_paths（供多 REQ 并发防冲突检查）")
+            errors.append(f"[Manifest] TASK '{tid}' 缺少有效的 write_paths（供多模块并发防冲突检查）")
 
     in_degree: dict[str, int] = {tid: 0 for tid in task_ids}
     adj: dict[str, list[str]] = {tid: [] for tid in task_ids}
@@ -478,19 +471,19 @@ def validate_change_brief(data: dict[str, Any]) -> list[str]:
 def validate_dcr(data: dict[str, Any]) -> list[str]:
     """DCR (Design Change Request) 跨工作流回退契约校验."""
     errors: list[str] = []
-    for key in ("schema_version", "workflow_version", "id", "target", "source_workflow", "source_stage", "finding", "evidence", "current_manifest_version", "impacted_req_ids", "expected_outcome", "status"):
+    for key in ("schema_version", "workflow_version", "id", "target", "source_workflow", "source_stage", "finding", "evidence", "current_manifest_version", "impacted_module_ids", "expected_outcome", "status"):
         if key not in data:
             errors.append(f"[DCR] 缺少必填字段: {key}")
     if errors:
         return errors
 
     target = data.get("target")
-    if target not in {"requirement", "program"}:
+    if target not in {"module", "program"}:
         errors.append(f"[DCR] 非法 target: {target}")
     if target == "program" and not _non_empty_str(data.get("program_scenario")):
         errors.append("[DCR] target='program' 时必须指定 program_scenario")
-    if not (isinstance(data.get("impacted_req_ids"), list) and len(data["impacted_req_ids"]) > 0):
-        errors.append("[DCR] impacted_req_ids 不能为空")
+    if not (isinstance(data.get("impacted_module_ids"), list) and len(data["impacted_module_ids"]) > 0):
+        errors.append("[DCR] impacted_module_ids 不能为空")
     return errors
 
 
@@ -543,7 +536,7 @@ def compute_readiness_stage1(
         if errs:
             blockers.extend(errs)
         else:
-            f_errs, _ = validate_gate_1b(flow, orca_data=orca_data, require_questions_closed=True)  # type: ignore[arg-type]
+            f_errs, _ = validate_gate_1b(flow, orca_data=orca_data)  # type: ignore[arg-type]
             blockers.extend(f_errs)
 
         ux_path = module_dir / "01C-ux.json"
@@ -608,11 +601,6 @@ def main() -> int:
         help="要校验的门禁编号（或 manifest / dcr / readiness / all）",
     )
     parser.add_argument("--dir", required=True, help="模块产物目录路径，如 modules/03A-L1a-catalog")
-    parser.add_argument(
-        "--require-questions-closed",
-        action="store_true",
-        help="启用零未决问题尺（融合或 Readiness 前必开）",
-    )
     parser.add_argument("--change-class", choices=["A", "B", "C"], default="B", help="Readiness 校验使用的变更分级")
     parser.add_argument("--program-baseline-version", default=None, help="当前上游 Program Manifest 基线版本（用于检测 stale 漂移）")
     parser.add_argument("--dcr-file", default=None, help="指定 DCR JSON 路径（默认 <dir>/dcr.json）")
@@ -668,14 +656,11 @@ def main() -> int:
             if errs:
                 all_errors.extend(errs)
             else:
-                g_errs, open_qs = validate_gate_1b(
+                g_errs, _ = validate_gate_1b(
                     data,  # type: ignore[arg-type]
                     orca_data=orca_cache,
-                    require_questions_closed=args.require_questions_closed,
                 )
                 all_errors.extend(g_errs)
-                if open_qs and not args.require_questions_closed:
-                    print(f"[INFO] 检测到 {len(open_qs)} 个待人工确认的 OPEN Question（需通过 Escalation 或主对话澄清）")
         elif g == "1C":
             data, errs = _load_json(module_dir / "01C-ux.json")
             all_errors.extend(errs if errs else validate_gate_1c(data, orca_data=orca_cache))  # type: ignore[arg-type]

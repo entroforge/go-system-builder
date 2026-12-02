@@ -1,13 +1,21 @@
 # 工程蓝图
 
-blueprint 是人类与 agent 建立设计共识的入口，也是框架维护者的全局开发指引，只保存 L1～L4 的现行设计。它应完整传达工作流程、动机、设计思路、理念、细节、机制用法和观测安排。它不随模板安装到目标项目；目标项目的操作指引由 docs、角色定义和技能承载。
+blueprint 是人类与 agent 建立设计共识的入口，也是框架维护者的全局开发指引，只保存 L1～L4 的现行设计。它采用**“形散而神不散”**的总体架构：S0–S5 设计态由多个独立专精的工作流套件按**系统/子系统整体设计**分域推进（彻底废止“一 REQ 一设计”），通过 `docs/` 权威事实源与 `handoff/` Manifest 串联；S6–S11 执行态交由平台无关的 **Issue 与 CI/CD（PR/MR）** 驱动落地（不绑定 GitHub、GitLab 或特定平台）。
 
 | 层级 | 回答的问题 | 入口 |
 | --- | --- | --- |
 | L1 原则 | 为什么这样设计，哪些边界必须守住 | [设计原则](l1-principles/L1-design-principles.md) |
-| L2 工作流与覆盖 | 有哪些工作流、各自声明什么完成契约、覆盖哪些关注点、不同变更级别如何组合 | [工作流目录与变更分级](l2-workflows/README.md) |
+| L2 工作流与 `docs/` 编排 | S0–S5 专精工作流版图、`docs/` 与 Issue/CI 平台分工、S0–S11 关注点表与变更分级 | [工作流目录与 docs 编排](l2-workflows/README.md) |
 | L3 动态工作流 | 工作流如何编排、Agent 如何组队、审查和返工如何闭环、停顿如何治理 | [工作流索引](l3-workflows/README.md) |
-| L4 原生机制 | ZCode 如何承载完成与签发、副作用幂等、漂移传播和治理 | [机制索引](l4-mechanisms/README.md) |
+| L4 原生机制 | ZCode 运行时、Manifest 版本链与 Issue 桥接契约、幂等与治理 | [机制索引](l4-mechanisms/README.md) |
+
+### 已独立构建的专精工作流套件
+
+| 套件 | 负责领域 | 独立蓝图与实现入口 |
+| --- | --- | --- |
+| **UI Design System** | 视觉风格、三层 DTCG Tokens、Vue 3 组件库（前置初始化 + 循环迭代） | [agentic-ui-system](../agentic-ui-system/README.md) |
+| **后台/中台子系统设计** | 后台子系统整体设计（OOUX/ORCA、Event Modeling、Floorplans、六态原型、16 条审计） | [agentic-admin-spec](../agentic-admin-spec/README.md) |
+| **S4–S5 收口与幂等提单** | 跨子系统一致性审计、演进波次与 Issue DAG 拆解、人工拍板与平台无关幂等提单 | [agentic-delivery-planner](../agentic-delivery-planner/README.md) |
 
 ## 阅读与维护
 
@@ -98,6 +106,6 @@ L4 不能只列接口和禁止事项，也不能在多个文档中重复发明�
 
 ## 实现边界
 
-L3/L4 定义 ZCode 迁移的目标设计：动态工作流是唯一编排入口，首期不引入自定义 CLI、Hook 或门禁引擎。当前仓库仍存在 Go/Claude 实现，迁移尚未完成；不能因本层文档存在而推断运行时代码已经适配。
+本仓库作为多专精工作流的汇总框架，采用 ZCode 动态工作流承载 S0–S5 设计态，并以平台无关的 **Issue + PR/MR + CI/CD** 驱动 S6–S11 执行态（具体平台操作由领取任务的 Agent 自行调用 `gh` / `glab` / API 或加载对应平台操作 Skill 完成）。当前仓库仍保留历史 Go/Claude 实现，各专精工作流正按总纲逐步独立重构落地（目前已完成 [agentic-admin-spec](../agentic-admin-spec/README.md) 与 [agentic-ui-system](../agentic-ui-system/README.md) 蓝图）；不能因本层文档存在而推断全部工作流已适配完成。
 
-所有工作流通过 Manifest 交接，Manifest 记录消费的上游版本和 `workflow_version`。Readiness Decision 由确定性计算派生、由独立 Readiness Verifier 签发；Implementation 脚本的 Readiness Gate 是唯一硬边界，主会话和 Builder 的检查是 persona 约束，残余风险已明示。变更按 Change Class 决定工作流组合和审查深度。单次执行状态由 ZCode journal 管理，不可重复副作用必须幂等化。真实 ZCode 平台验收必须单独记录，不能用文档、单元测试或静态检查替代。
+所有专精工作流通过 `docs/handoff/` Manifest 交接，记录消费的上游版本与 `workflow_version`；S5 通过 `delivery-plan-manifest.json` 与 `issues-plan.json` 桥接至目标平台的 Issue 与 CI/CD 流水线。单次执行状态由 ZCode journal 管理，不可重复副作用必须幂等化。真实 ZCode 与目标托管平台验收必须单独记录，不能用文档、单元测试或静态检查替代。

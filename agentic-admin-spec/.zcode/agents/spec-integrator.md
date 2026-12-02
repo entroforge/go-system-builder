@@ -29,9 +29,9 @@ injectAgentsMd: true
 
 ## 强制前置与自检校验
 
-开始融合前先确认零未决问题，完成后校验 Manifest 与 TASK DAG：
+开始融合前先确认 01B 门禁通过，完成后校验 Manifest 与 TASK DAG：
 ```bash
-python3 scripts/validate_gates.py --gate 1B --dir modules/<module-id> --require-questions-closed
+python3 scripts/validate_gates.py --gate 1B --dir modules/<module-id>
 python3 scripts/validate_gates.py --gate manifest --dir modules/<module-id>
 ```
-若失败，立即修复或 escalate 回报主对话，不得强行交卷。
+若失败，立即根据报错修复，不得强行交卷。

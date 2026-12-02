@@ -20,5 +20,5 @@ injectAgentsMd: true
 - 严禁修改设计文档、契约 JSON、TASK DAG 或补写缺失产物。
 - 若存在任何未处置 blocker、版本漂移或未正式豁免的缺口，必须拒签（输出 `status: "not_ready" | "blocked" | "stale"` 并写明精确缺口），严禁放行。
 
-## Escalation
-如果发现无法由现有基线判定的豁免申请或超出授权范围的基线冲突，必须 escalate 交由负责人裁决。
+## 异常与冲突处理
+如果发现基线冲突或未满足的准入条件，直接签发 `status: "not_ready" | "blocked" | "stale"` 并在 `blockers` 中列明精确缺口，严禁跳过校验或静默放行。

@@ -1,205 +1,240 @@
-# L4 Handoff Manifest
+# L4 Handoff Manifest 与 Issue/CI 桥接契约
 
 ## 1. 职责
 
-Manifest 是动态工作流之间的机器可读交接契约。它不承载运行状态，也不驱动调度；它描述“哪些正式产物已经就绪、当前版本是什么、下游可以消费什么”。
+Manifest 是各独立专精工作流之间以及“设计态（S0–S5）→ 执行态（S6–S11 Issue + CI/CD）”之间唯一的**机器可读交接契约**。
 
-工作流之间不共享 run ID、journal、会话或变量。Manifest 分为项目级（Scenario、Program）、REQ 级（Design、Change Brief、Readiness Decision、Implementation）和跨工作流请求（DCR）。
+- 工作流之间不共享 run ID、journal、会话或变量；
+- Manifest 只声明“权威产物在哪里、当前版本是什么、消费了哪些上游版本、审查与门禁是否通过、下游可以安全消费什么”；
+- Manifest 不替代 `docs/` 正文，不绑定特定代码托管厂商（GitHub / GitLab / Gitea 等均可），也不充当 Issue 平台之外的第二套任务状态机。
 
-所有 Manifest 共同字段：
+所有 Manifest 必须包含以下公共头字段：
 
-- `schema_version`：结构兼容性；
-- `workflow_version`：产出该 Manifest 的工作流脚本版本；
-- `supersedes`：替代的上一版本；
-- `change_request_id`：由 DCR 触发时填写。
+- `schema_version`：契约结构版本；
+- `workflow_id` 与 `workflow_version`：产出该 Manifest 的专精工作流标识与脚本版本；
+- `version`：本产物的 SemVer 版本号；
+- `supersedes`：替代的上一版本号（首次为 `null`）；
+- `change_request_id`：由 DCR 触发修订时填写，否则为 `null`。
 
-## 2. Scenario Manifest
+---
 
-路径：`docs/handoff/program/scenarios/<scenario>.json`
-
-每个 Program 场景工作流产出一份：
-
-```json
-{
-  "schema_version": "1.0",
-  "workflow_version": "1",
-  "scenario": "ui-design-system",
-  "status": "approved",
-  "inputs": [{ "manifest": "docs/handoff/program/scenarios/charter.json", "version": "1" }],
-  "outputs": [],
-  "covers": ["S2", "S6"],
-  "review": { "status": "passed", "report_paths": [], "reviewer_assignment": "" },
-  "human_decisions": [],
-  "risks": [],
-  "supersedes": null,
-  "change_request_id": null
-}
-```
-
-`review.reviewer_assignment` 记录独立审查者的 Assignment ID，供 Readiness Verifier 核对独立性。
-
-## 3. Program Manifest
-
-路径：`docs/handoff/program-manifest.json`
-
-```json
-{
-  "schema_version": "1.0",
-  "workflow_version": "1",
-  "project_id": "PROJECT-001",
-  "baseline_version": "1",
-  "scenarios": [
-    { "scenario": "ui-design-system", "manifest": "docs/handoff/program/scenarios/ui-design-system.json", "version": "1", "status": "approved" },
-    { "scenario": "prototypes", "status": "not_applicable", "reason": "" }
-  ],
-  "requirements": [
-    { "req_id": "REQ-042", "title": "", "priority": "p1", "depends_on": [], "wave": "wave-1", "write_paths": [] }
-  ],
-  "review": { "status": "passed", "report_paths": [] },
-  "risks": [],
-  "status": "ready_for_requirement_design",
-  "supersedes": null,
-  "change_request_id": null
-}
-```
-
-Program Manifest 引用全部适用场景的版本，并为不适用场景记录原因。每个 REQ 候选声明预期 `write_paths`，供多 REQ 并发检查。
-
-## 4. Design Manifest
-
-路径：`docs/handoff/design-manifest.json`
-
-```json
-{
-  "schema_version": "1.0",
-  "workflow_version": "1",
-  "req_id": "REQ-042",
-  "change_class": "B",
-  "program_manifest": { "path": "docs/handoff/program-manifest.json", "baseline_version": "1" },
-  "req_path": "docs/requirements/REQ-042.md",
-  "req_status": "locked",
-  "covers": ["S1", "S2", "S3", "S4", "S5"],
-  "architecture_refs": [],
-  "contract_refs": [],
-  "task_index": "docs/dev/tasks/index-REQ-042.md",
-  "tasks": [
-    { "id": "TASK-042-01", "role": "backend-builder", "depends_on": [], "write_paths": [], "check_profile": "go-test" }
-  ],
-  "review": { "spec_consistency": "passed", "task_executability": "passed", "report_paths": [] },
-  "risks": [],
-  "status": "ready_for_implementation",
-  "supersedes": null,
-  "change_request_id": null
-}
-```
-
-Design Manifest 必须引用消费的 Program Manifest 版本。只有 Verify Design Package 的两路审查通过后，Architect 才能写入 `ready_for_implementation`。
-
-## 5. Change Brief
-
-路径：`docs/handoff/change-briefs/<id>.json`
-
-Class A 变更不走完整 Requirement Design，用 Change Brief 代替 Design Manifest：
-
-```json
-{
-  "schema_version": "1.0",
-  "workflow_version": "1",
-  "id": "CB-<id>",
-  "change_class": "A",
-  "goal": "",
-  "reason": "",
-  "referenced_req_ids": [],
-  "referenced_contracts": [],
-  "impacted_areas": [],
-  "write_paths": [],
-  "verification": [],
-  "risks": [],
-  "rollback": "",
-  "classification_review": { "status": "confirmed", "reviewer_assignment": "" },
-  "program_manifest": { "path": "docs/handoff/program-manifest.json", "baseline_version": "1" },
-  "status": "ready_for_implementation"
-}
-```
-
-Change Brief 由 Architect 起草，独立 Reviewer 确认分级和影响范围后，才能作为 Readiness 输入。
-
-## 6. Readiness Decision
-
-路径：`docs/handoff/readiness-decision.json`
-
-Readiness Decision 是确定性计算的派生结果，由独立 Readiness Verifier 签发。它记录：
-
-- REQ 和 Change Class；
-- 消费的 Manifest 或 Change Brief 版本；
-- 前置工作流完成状态；
-- 覆盖的 S 标签及证据路径；
-- TASK、检查 profile、审查和人工决定；
-- 计算规则版本和签发者 Assignment ID；
-- blockers；
-- 状态。
-
-它不替代 Design Manifest，不承载运行状态，也不是 Architect 手工维护的第二个事实源。签发机制见 [L4 Workflow Completion](L4-workflow-completion.md)。
-
-## 7. Implementation Manifest
-
-路径：`docs/handoff/implementation-manifest.json`
-
-记录跨运行事实：
-
-- 消费的 Design Manifest 或 Change Brief 版本，以及 Program Manifest 版本；
-- 当前 REQ 的 `write_paths`，供其他并发 REQ 检查；
-- TASK 交付和集成状态；
-- Verify 轮次和报告路径；
-- Finding、RepairContract 和 Targeted 结果；
-- DCR、target、受影响 REQ 和重新验证范围；
-- Accept & Audit 结论和 Human Release 决定；
-- run 摘要，见 [L4 Governance](L4-governance.md)。
-
-Manifest 的更新由工作流串行触发相应角色写入，避免多个子 Agent 并发修改同一文件。
-
-## 8. Design Change Request
-
-实现工作流或 Requirement Design 发现设计缺陷时，不直接修改设计，而是写入：
+## 2. 跨工作流 Manifest 版本链
 
 ```text
-docs/handoff/design-change-requests/DCR-<id>.json
+charter-manifest.json (S0)
+  ├── foundation-manifest.json (S1/S2 技术架构与共享契约)
+  └── ui-system-manifest.json + component-catalog.json (S1/S2 agentic-ui-system)
+        ↓
+subsystems/<subsystem-id>.manifest.json (S2/S3 子系统整体设计，如 agentic-admin-spec)
+        ↓
+delivery-plan-manifest.json + issues-plan.json (S4/S5 跨子系统收口与平台无关 Issue 蓝图)
+        ↓
+目标平台 Issues + PR/MR + CI/CD (S6–S11 执行与交付，由 Agent 或平台 Skill 适配)
+        └── (实现期发现设计/组件缺陷) ──→ DCR-<id>.json / component-request.json ──→ 回流对应专精工作流
 ```
 
-DCR 必须包含：
+---
 
-- `target: requirement | program`；
-- `program_scenario`（target 为 program 时必填）；
-- 来源工作流、局部阶段、Finding 和证据；
-- 当前 Program Manifest 或 Design Manifest 版本；
-- `impacted_req_ids`；
-- 影响范围和期望结果。
+## 3. 各层 Manifest 契约定义
 
-`target: requirement` 只重开单个 REQ 的 Requirement Design；`target: program` 按 `program_scenario` 重开对应 Program 场景，再运行 Program Assembly，由 Assembly 计算受影响 REQ 并使其 Readiness Decision 失效。实现工作流将 Implementation Manifest 状态设为 `waiting_design` 后返回；目标工作流消费 DCR，生成新版本 Manifest，并记录 `supersedes` 与 `change_request_id`。
+### 3.1 `docs/handoff/charter-manifest.json`（S0 系统定界与子系统划分）
 
-DCR 的生成与路由由 [L4 Workflow Routing Kit](L4-workflow-routing-kit.md) 提供。
+```json
+{
+  "schema_version": "2.0",
+  "workflow_id": "system-charter",
+  "workflow_version": "1",
+  "version": "1.0.0",
+  "project_id": "PROJECT-001",
+  "charter_path": "docs/00-charter/charter.md",
+  "context_map_path": "docs/00-charter/context-map.md",
+  "subsystems": [
+    {
+      "id": "catalog",
+      "name": "商品子系统",
+      "domain_type": "admin-backend",
+      "spec_workflow": "agentic-admin-spec",
+      "depends_on": [],
+      "target_stage": "L1-a"
+    }
+  ],
+  "human_approval": { "status": "approved", "approved_at": "2026-12-01" },
+  "status": "approved",
+  "supersedes": null,
+  "change_request_id": null
+}
+```
 
-## 9. 版本与校验
+### 3.2 `docs/handoff/foundation-manifest.json`（S1/S2 技术架构与共享契约）
 
-- `schema_version` 用于兼容性检查；
-- Program 或 REQ 设计发生实质变化时生成新版本，不静默覆盖旧交付；
-- 每个 Manifest 记录它消费的上游版本和自身的 `workflow_version`；
-- Implementation 开始前必须接受已签发且未 `stale` 的 Readiness Decision；
-- 上游升版时，受影响 REQ 的 Readiness Decision 标记 `stale`，见 [L4 Workflow Completion](L4-workflow-completion.md#5-漂移传播)；
-- 缺失、过期或版本不兼容时停止并返回缺口；
-- 不根据文件名猜路径，不把旧 Manifest 当作当前基线。
+```json
+{
+  "schema_version": "2.0",
+  "workflow_id": "system-foundation",
+  "workflow_version": "1",
+  "version": "1.0.0",
+  "upstream": { "charter_version": "1.0.0" },
+  "architecture_refs": ["docs/01-foundation/architecture/ARCHITECTURE.md"],
+  "shared_contract_refs": [
+    "docs/01-foundation/shared-contracts/shared-model.md",
+    "docs/01-foundation/shared-contracts/error-codes.md"
+  ],
+  "review": { "status": "passed", "report_paths": [], "reviewer_assignment": "" },
+  "breaking_changes": [],
+  "status": "approved",
+  "supersedes": null,
+  "change_request_id": null
+}
+```
 
-## 10. 权威边界
+### 3.3 `docs/handoff/ui-system-manifest.json`（S1/S2 视觉与组件基线）
 
-| 事实 | 权威来源 |
-| --- | --- |
-| 项目级架构、体验、组件和共享契约 | Program Manifest 引用的正式产物 |
-| 单个 REQ 的详细设计 | Design Manifest 引用的正式产物 |
-| Class A 变更范围 | Change Brief |
-| 进入实现工作流 | 已签发的 Readiness Decision |
-| 单次执行进度 | ZCode run journal |
-| 实现跨运行事实 | Implementation Manifest 和正式报告 |
-| 实现回退设计 | Design Change Request |
-| 人工决定 | 对话中的明确决定及 Manifest 记录 |
+由 [agentic-ui-system](../../agentic-ui-system/blueprint/03-ZCode动态工作流与门禁规范.md) 产出并独立演进，核心字段包括：
+- `mode`（`bootstrap` | `iterate`）、`version`（SemVer）、`change_level`（`patch` | `minor` | `major`）；
+- `tokens`（DTCG JSON、编译后的 `tokens.css`、`tailwind-theme.css`、`tokens.ts`）；
+- `catalog_path`（指向 `component-catalog.json`，供下游子系统原型与前端实现直接消费）；
+- `breaking_changes` 与 `affected_components`（仅 `major` 变更触发下游漂移检查）。
 
-Manifest 是索引和交接契约，不替代正式产物，也不证明专业判断正确。
+### 3.4 `docs/handoff/subsystems/<subsystem-id>.manifest.json`（S2/S3 子系统整体设计）
+
+取代原有的单 REQ `design-manifest.json`，以**完整子系统**为单位交付（例如由 [agentic-admin-spec](../../agentic-admin-spec/README.md) 产出）：
+
+```json
+{
+  "schema_version": "2.0",
+  "workflow_id": "agentic-admin-spec",
+  "workflow_version": "1",
+  "version": "1.0.0",
+  "subsystem_id": "catalog",
+  "evolution_stage": "L1-a",
+  "upstream": {
+    "charter_version": "1.0.0",
+    "foundation_version": "1.0.0",
+    "ui_system_version": "1.0.0"
+  },
+  "docs_root": "docs/02-subsystems/catalog/",
+  "spec_entry": "docs/02-subsystems/catalog/SPEC.md",
+  "contracts": {
+    "scope": "docs/02-subsystems/catalog/00-scope.json",
+    "orca": "docs/02-subsystems/catalog/01A-orca.json",
+    "flow": "docs/02-subsystems/catalog/01B-flow.json",
+    "ux": "docs/02-subsystems/catalog/01C-ux.json"
+  },
+  "prototype_manifest": "docs/02-subsystems/catalog/prototype-manifest.json",
+  "covers": ["S1", "S2", "S3", "S5"],
+  "review": {
+    "status": "passed",
+    "audit_report": "docs/02-subsystems/catalog/audit-report.json",
+    "reviewer_assignment": "设计终审·fresh·catalog"
+  },
+  "status": "ready_for_assembly",
+  "supersedes": null,
+  "change_request_id": null
+}
+```
+
+---
+
+## 4. S5 → S6 桥接契约：Delivery Plan 与平台无关 Issue 蓝图
+
+这是设计态交接给执行态的**唯一正式出口**，由 S4/S5 的 `System Assembly & Issue Planner` 产出，并经独立 `Readiness Verifier` 签发。
+
+### 4.1 `docs/handoff/delivery-plan-manifest.json`
+
+记录跨子系统一致性核对结论、消费的全部上游 Manifest 版本、受影响范围与独立签发状态：
+
+```json
+{
+  "schema_version": "2.0",
+  "workflow_id": "system-assembly-issue-planner",
+  "workflow_version": "1",
+  "version": "1.0.0",
+  "upstream": {
+    "charter_version": "1.0.0",
+    "foundation_version": "1.0.0",
+    "ui_system_version": "1.0.0",
+    "subsystems": [
+      { "id": "catalog", "version": "1.0.0" },
+      { "id": "order", "version": "1.0.0" }
+    ]
+  },
+  "consistency_review": {
+    "status": "passed",
+    "report_path": "docs/03-delivery-plan/consistency-report.json",
+    "reviewer_assignment": ""
+  },
+  "issues_plan_path": "docs/03-delivery-plan/issues-plan.json",
+  "readiness": {
+    "status": "ready",
+    "verifier_assignment": "readiness-verifier·v1.0.0",
+    "blockers": []
+  },
+  "supersedes": null,
+  "change_request_id": null
+}
+```
+
+### 4.2 `docs/03-delivery-plan/issues-plan.json`（平台无关 Issue 与 CI 验收蓝图）
+
+把整体设计按演进波次拆解为**平台无关**的 Milestone 与 Issue 清单。具体如何落地到 GitHub（`gh`）、GitLab（`glab`）或其他平台，由领取任务的 Agent 自行探索或按对应平台操作 Skill 执行，蓝图不写死厂商字段：
+
+```json
+{
+  "schema_version": "2.0",
+  "plan_version": "1.0.0",
+  "milestones": [
+    {
+      "id": "M1-L1a-core",
+      "title": "Wave 1: L1-a 极简交易闭环",
+      "subsystems": ["catalog", "order"]
+    }
+  ],
+  "issues": [
+    {
+      "plan_key": "CAT-01",
+      "milestone_id": "M1-L1a-core",
+      "subsystem_id": "catalog",
+      "change_class": "B",
+      "title": "[catalog][L1-a] 实现商品 SPU/SKU 核心表结构与只读查询 API",
+      "labels": ["subsystem::catalog", "stage::L1-a", "layer::backend"],
+      "depends_on": [],
+      "write_paths": ["internal/catalog/", "migrations/catalog/"],
+      "docs_anchors": [
+        "docs/02-subsystems/catalog/SPEC.md#ddl",
+        "docs/02-subsystems/catalog/SPEC.md#api-read"
+      ],
+      "acceptance_criteria": [
+        "DDL 与 01A-orca.json 的 L2 约束一致，支持唯一索引与并发版本字段",
+        "列表查询默认按更新时间倒序并强制分页"
+      ],
+      "verification_commands": ["go test ./internal/catalog/..."],
+      "external_issue_ref": null
+    }
+  ]
+}
+```
+
+**桥接铁律**：
+1. **依赖无环与写路径隔离**：生成 `issues-plan.json` 前必须通过确定性脚本校验 `depends_on` 构成无环 DAG，并标注同波次可并发 Issue 的 `write_paths` 不相交。
+2. **平台无关 + 可选 Skill 适配**：蓝图只约束最小公共原语（Issue + PR/MR + CI/CD）；通过稳定的 `plan_key` 与 `external_issue_ref`（如 `#42` 或完整 URL）支持幂等映射，具体建单、关联依赖和触发 CI 交给执行 Agent 或平台操作 Skill。
+3. **锚点直达 `docs/`**：Issue 正文必须保留 `docs_anchors` 指向具体 `docs/` 章节，实现期 Agent 与开发者直接阅读 `docs/` 权威原文。
+
+---
+
+## 5. 反向回流契约：DCR 与 Component Request
+
+在 Issue + CI/CD 实现与验证（S6–S11）期间，如果发现缺陷属于设计或公共基线层，禁止在代码里私自绕过或静默偏离 `docs/`，必须走两条结构化回流通道：
+
+1. **组件/视觉缺口 → `component-request.json`**：投递给 `agentic-ui-system` 运行 `iterate` 模式增量补全组件库，发布 `minor` 版本后直接消费，不阻断无关子系统。
+2. **设计或公共基线缺陷 → `docs/handoff/design-change-requests/DCR-<id>.json`**：
+   - `target` 取值为 `subsystem`（回流单个子系统专精工作流）、`foundation`（回流技术架构/共享契约）或 `charter`（回流子系统边界划分）；
+   - 记录来源 Issue 引用（`external_issue_ref`）、PR/MR 链接、证据与当前基线版本；
+   - 对应专精工作流消费 DCR 生成新版本 Manifest 后，由 `System Assembly` 计算受影响子系统与活跃 Issues，仅将真正受影响的下游标记 `stale`。
+
+---
+
+## 6. 版本与漂移规则
+
+- **非破坏性升级平滑消费**：`ui-system-manifest` 或 `foundation-manifest` 的 `patch` / `minor` 升版不自动使下游子系统或活跃 Issues 失效。
+- **破坏性升级显式传播**：`major` 升版或子系统契约变更时，由 `System Assembly` 根据 `upstream` 引用与 `write_paths` 精确列出受影响子系统与 `plan_key`，仅对受影响范围标 `stale` 并要求更新设计锚点。
+- **单一权威边界**：任何时候，系统应该长什么样以 `docs/` 为准；当前正在执行什么、CI 与评审状态如何以目标平台的 Issue / PR(MR) / CI 为准；两者之间靠 `delivery-plan-manifest.json` 与 `issues-plan.json` 保持可审计映射。

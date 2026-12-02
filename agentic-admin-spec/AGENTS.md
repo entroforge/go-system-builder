@@ -17,7 +17,7 @@
 1. **演进台阶铁律**：严格按 `L1-a（极简交易闭环）→ L1-b（复杂履约/计价/溯源）→ L2（业财观测）→ L3（自动化运维与风控自愈）` 切分；每个模块必须明确列出本阶段 `outOfScopeList`（明确不做清单），严禁偷渡下阶段能力。
 2. **单向逻辑闭包铁律**：内核对象（出度为 0、入度最高）只提供核心事实，外层域单向消费内层事件，严禁任意两对象间出现双向循环依赖。
 3. **单一事实源与派生状态铁律**：严禁将“已售罄”、“已逾期”等可由其他字段或时钟计算得出的派生状态写入数据库持久化枚举；互不互斥的多维生命周期必须拆分为正交状态字段。
-4. **未决问题阻断铁律**：Example Mapping 中只要存在状态为 `OPEN` 的 `Question`，严禁自行编造业务规则，必须通过原生 `Escalation` 或主对话向用户澄清。
+4. **模糊口径保守留痕铁律**：全自动工作流不设中途人工卡点；遇到需求未明确的口径灰区，必须采用最保守的最小闭环与资金/库存安全默认策略，并在契约 `resolution` 与 `SPEC.md` 风险章节显式留痕。
 5. **契约先行与硬门禁铁律**：各阶段必须输出符合 `schemas/*.schema.json` 的结构化 JSON，并在进入下一阶段前运行门禁校验脚本确认 `PASS`。
 
 ## 3. UI 与原型显式负向禁令（Negative Rules）
@@ -36,9 +36,10 @@
 python3 scripts/validate_gates.py --gate all --dir modules/<module-id>
 ```
 
-运行门禁脚本自测与工作流生成物防漂移校验：
+运行门禁脚本自测、工作流设计五维静态审计与防漂移校验：
 
 ```bash
 python3 scripts/test_gates.py -v
-python3 tools/workflow-kit/build.py --check
+python3 scripts/test_workflow_audit.py -v
+python3 scripts/audit_workflow_design.py
 ```

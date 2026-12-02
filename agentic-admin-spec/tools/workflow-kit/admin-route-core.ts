@@ -66,16 +66,12 @@ export function buildGateArgs(
   gate: string,
   moduleDir: string,
   extra?: {
-    requireQuestionsClosed?: boolean;
     changeClass?: string;
     programBaselineVersion?: string;
     outPath?: string;
   },
 ): string[] {
   const cmdArgs = ["scripts/validate_gates.py", "--gate", gate, "--dir", moduleDir];
-  if (extra?.requireQuestionsClosed) {
-    cmdArgs.push("--require-questions-closed");
-  }
   if (extra?.changeClass) {
     cmdArgs.push("--change-class", extra.changeClass);
   }
