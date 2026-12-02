@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://go-system-builder.local/schemas/delivery-plan-manifest.schema.json",
+  "title": "Delivery Plan Manifest (S4-S5 Handoff)",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "workflow_id",
+    "workflow_version",
+    "version",
+    "mode",
+    "upstream",
+    "consistency_review",
+    "plan_review",
+    "issues_plan_path",
+    "roadmap_path",
+    "ready_frontier",
+    "critical_path",
+    "readiness",
+    "supersedes",
+    "change_request_id"
+  ],
+  "properties": {
+    "schema_version": { "type": "string", "const": "2.0" },
+    "workflow_id": { "type": "string", "const": "delivery-planner" },
+    "workflow_version": { "type": "string", "minLength": 1 },
+    "version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+    "mode": { "type": "string", "enum": ["plan_only", "plan_and_publish"] },
+    "upstream": {
+      "type": "object",
+      "required": ["subsystems"],
+      "properties": {
+        "charter_version": { "type": ["string", "null"] },
+        "foundation_version": { "type": ["string", "null"] },
+        "ui_system_version": { "type": ["string", "null"] },
+        "subsystems": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["id", "version"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "version": { "type": "string", "minLength": 1 }
+            }
+          }
+        }
+      }
+    },
+    "consistency_review": {
+      "type": "object",
+      "required": ["status", "report_path", "auditor_assignment"],
+      "properties": {
+        "status": { "type": "string", "enum": ["PASS", "BLOCKED"] },
+        "report_path": { "type": "string", "minLength": 1 },
+        "auditor_assignment": { "type": "string", "minLength": 1 }
+      }
+    },
+    "plan_review": {
+      "type": "object",
+      "required": ["status", "reviewer_assignment"],
+      "properties": {
+        "status": { "type": "string", "enum": ["PASS", "FAIL"] },
+        "reviewer_assignment": { "type": "string", "minLength": 1 }
+      }
+    },
+    "issues_plan_path": { "type": "string", "minLength": 1 },
+    "roadmap_path": { "type": "string", "minLength": 1 },
+    "ready_frontier": { "type": "array", "items": { "type": "string" } },
+    "critical_path": { "type": "array", "items": { "type": "string" } },
+    "published_issue_count": { "type": "integer", "minimum": 0 },
+    "readiness": {
+      "type": "object",
+      "required": ["status", "blockers"],
+      "properties": {
+        "status": { "type": "string", "enum": ["ready", "not_ready", "blocked"] },
+        "blockers": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "supersedes": { "type": ["string", "null"] },
+    "change_request_id": { "type": ["string", "null"] }
+  }
+}

@@ -89,10 +89,10 @@ delivery-plan-manifest.json + issues-plan.json (S4/S5 跨子系统收口与平�
 
 ### 3.3 `docs/handoff/ui-system-manifest.json`（S1/S2 视觉与组件基线）
 
-由 [agentic-ui-system](../../agentic-ui-system/blueprint/03-ZCode动态工作流与门禁规范.md) 产出并独立演进，核心字段包括：
-- `mode`（`bootstrap` | `iterate`）、`version`（SemVer）、`change_level`（`patch` | `minor` | `major`）；
-- `tokens`（DTCG JSON、编译后的 `tokens.css`、`tailwind-theme.css`、`tokens.ts`）；
-- `catalog_path`（指向 `component-catalog.json`，供下游子系统原型与前端实现直接消费）；
+由 [agentic-ui-system](../../agentic-ui-system/blueprint/05-ZCode动态工作流与门禁规范.md) 产出并独立演进，核心字段包括：
+- `mode`（`bootstrap` | `iterate`）、`tier`（`mvb` | `standard` | `scale`）、`version`（SemVer）、`change_level`（`patch` | `minor` | `major`）、`evidence_level`（`L-Complete` | `E-Complete`）；
+- `constitution_path`（`00-design-constitution.json`）与 `tokens`（DTCG JSON、编译后的 `tokens.css`、`tailwind-theme.css`、`tokens.ts`）；
+- `catalog_path`（指向 `component-catalog.json`，供下游子系统原型与前端实现直接消费）与 `exception_ledger_path`（3 行例外探针台账）；
 - `breaking_changes` 与 `affected_components`（仅 `major` 变更触发下游漂移检查）。
 
 ### 3.4 `docs/handoff/subsystems/<subsystem-id>.manifest.json`（S2/S3 子系统整体设计）

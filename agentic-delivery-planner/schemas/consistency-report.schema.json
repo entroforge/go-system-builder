@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://go-system-builder.local/schemas/consistency-report.schema.json",
+  "title": "Cross-Subsystem Consistency Report (C1-C8)",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "auditor_assignment",
+    "audited_subsystems",
+    "checks",
+    "shared_infra_prerequisites",
+    "missing_ui_components",
+    "overall_status"
+  ],
+  "properties": {
+    "schema_version": { "type": "string", "const": "1.0" },
+    "auditor_assignment": { "type": "string", "minLength": 1 },
+    "audited_subsystems": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "overall_status": { "type": "string", "enum": ["PASS", "BLOCKED"] },
+    "checks": {
+      "type": "array",
+      "minItems": 5,
+      "items": {
+        "type": "object",
+        "required": ["id", "title", "status", "evidence"],
+        "properties": {
+          "id": { "type": "string", "enum": ["C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8"] },
+          "title": { "type": "string", "minLength": 1 },
+          "status": { "type": "string", "enum": ["PASS", "WARNING", "BLOCKER", "NOT_APPLICABLE"] },
+          "evidence": { "type": "string", "minLength": 1 },
+          "conflict_paths": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "recommended_action": { "type": "string" }
+        }
+      }
+    },
+    "shared_infra_prerequisites": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "summary", "required_by"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "summary": { "type": "string", "minLength": 1 },
+          "required_by": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    "missing_ui_components": {
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  }
+}
