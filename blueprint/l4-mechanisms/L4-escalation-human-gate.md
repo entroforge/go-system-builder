@@ -2,15 +2,15 @@
 
 ## 1. 用途
 
-Escalation 是子 Agent 向主会话提出阻塞问题的原生机制。它适合只有用户或运行所有者才能回答的问题，例如：
+Escalation 是子 Agent 在运行中向主会话提出阻塞问题的原生机制。它适合只有用户或运行所有者才能回答的实时决策，例如：
 
-- REQ 锁定、启动授权或需求变更；
-- 修复合同需要人工批准；
+- 子系统演进范围锁定或上游设计冲突（DCR）裁决；
+- 公共基线（Class C）破坏性变更确认；
 - 两个业务方向无法从现有基线判断；
 - 检查不可能通过，继续重试没有意义；
-- Human Release 发布处置。
+- T4 高危变更的合并与发布授权。
 
-Escalation 不用于普通技术选择，也不用于代替可判定的 `world.run` 检查。
+Escalation 不用于普通技术选择，也不用于代替可判定的 `world.run` 检查。对于可离线审阅的批量外部写操作（例如 `agentic-delivery-planner` 的远端提单），优先采用 **Terraform 式 Plan / Apply**（工作流在 Plan 阶段产出预览后干净退出，人工审阅满意后再执行单行零 Token `--apply` 命令），避免让工作流会话长期挂起等待。
 
 ## 2. 流程
 
@@ -37,7 +37,7 @@ Escalation 不用于普通技术选择，也不用于代替可判定的 `world.r
 
 > 如果检查不可能通过、指令相互矛盾，或决定超出你的授权，escalate 并如实说明，不要伪造结果或绕过检查。
 
-同一个 ask 最多三次 escalation；第四次会作为普通结果要求子 Agent 自行判断。因此主会话必须及时处理问题，不能长期挂起。escalation 的责任人、期望响应时间和委托规则见 [L3 Escalation 治理](../l3-workflows/L3-pause-resume.md#21-escalation-治理)。
+同一个 ask 最多三次 escalation；第四次会作为普通结果要求子 Agent 自行判断。因此主会话必须及时处理问题，不能长期挂起。escalation 的责任人、期望响应时间和委托规则见 [L3 停顿恢复](L4-pause-resume.md#21-escalation-治理)。
 
 ## 5. 与 Hole 的区别
 
@@ -46,4 +46,4 @@ Escalation 不用于普通技术选择，也不用于代替可判定的 `world.r
 | Escalation | 只有用户能提供的答案或决定 |
 | Hole | 主 Agent 根据前序发现编写的后续工作流代码 |
 
-人工审批使用 escalation；hole 只用于真正未知的工作流拓扑。
+人工审批使用 escalation（或 Plan/Apply 离线审阅）；hole 只用于真正未知的工作流拓扑。

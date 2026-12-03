@@ -1,141 +1,110 @@
-# L2 工作流目录、docs 编排与变更分级
+# L2 顶层架构：设计层与执行层总纲
 
-L2 是整套工程体系的**总纲目录**，持有四类权威定义：
-1. **S0–S5 专精工作流版图**（形散而神不散：每个专业域独立构建、通过 `ASSETS.md` 的三列表索引串联）；
-2. **S0–S11 权威关注点表**（关注点标签与审计地图，不是全局运行时状态机）；
-3. **废止单 REQ 范式后的 `docs/` 权威事实源编排**（设计态留在 `docs/`，执行态 S6–S11 交由平台无关的 **Issue + CI/CD** 驱动）；
-4. **变更分级（Class A / B / C）与跨工作流就绪规则**。
+L2 定义整套工程体系的**宏观架构、两层职责划分、人机介入边界、系统级交接总线与变更路由**。阅读本层三份文档，即可完整掌握多子系统、多波次、多 Issue 并发运转的全局图景，并据此理解 L3 各独立 Workflow 的切分依据与 L4 平台机制的设计目标。
 
----
+| 文档 | 职责域 | 核心目标与正式产出 |
+| --- | --- | --- |
+| [L2 设计层总纲](L2-design-layer.md) | 整体设计、资产看板、多波次演进与 Issue 发布（S0–S5） | 以系统基线与业务子系统为单位收口权威设计，支持多子系统并发设计与滚动波次演进，经一致性审计后交付无环、可机验、平台无关的标准 Issue 树 |
+| [L2 执行层总纲](L2-execution-layer.md) | 多 Issue 并发交付、两层黑盒测试、运行态隔离与 Skill 治理（S6–S11） | 从 `ready_frontier` 并发领取标准 Issue，在隔离 Worktree 与热环境中完成实现、两层黑盒验收、跨会话直连熔断与单一 PR 全量 CI 合流 |
 
-## 1. 核心范式原则：以子系统整体设计，用 Issue + CI/CD 驱动实现
+## 1. 两层架构总览
 
-1. **彻底废止“一 REQ 一设计”**：系统设计不再按单份 `REQ-*.md` 切片。设计层的最小完整单位是**整个系统基线或单个业务子系统（Subsystem / Bounded Context）**，确保领域模型、状态机、契约与交互在完整上下文中一次收口，避免跨 REQ 重复定义与翻译漂移。
-2. **设计态与执行态解耦，且执行平台无关**：
-   - **S0–S5（设计态，Git 仓库里的设计目录）**：由一组独立专精的 ZCode 工作流分域产出。每个工作流收尾时用 [资产看板](../l4-mechanisms/L4-asset-board.md) 把本次目录登记到 `ASSETS.md`，否则下游找不到。
-   - **S6–S11（执行态，Issue + PR/MR + CI/CD）**：整体设计完成后，按演进台阶（如 `L1-a → L1-b → L2 → L3`）拆解为平台无关的任务清单（`issues-plan.json`）。无论底层使用 **GitHub、GitLab、Gitea 还是任意具备 Issue 与 CI/CD 能力的平台**，都不在蓝图中写死绑定；具体建单、拉分支、提 PR/MR、查 CI 的操作交由领取任务的 Agent 自行探索（如调用 `gh` / `glab` / 平台 API）或按需引入对应平台的操作 Skill 指引。
-3. **形散而神不散**：每个专业工作流可以拥有各自的方法论、子智能体、专业工具链与零 Token 确定性门禁（如 [agentic-ui-system](../../agentic-ui-system/README.md) 与 [agentic-admin-spec](../../agentic-admin-spec/README.md)），但必须把产出登记到项目根目录的 [资产看板](../l4-mechanisms/L4-asset-board.md)，并遵守统一的 `docs/` 目录锚点。
+本体系将软件工程划分为**职责、载体与质量模型完全独立的两层**：
 
----
+| 维度 | 设计层（Design Layer） | 执行层（Execution Layer） |
+| --- | --- | --- |
+| **做什么** | 沉淀系统基线、UI 组件库与子系统完整设计，执行跨子系统一致性审计，拆解并幂等发布可执行工单 | 并发领取就绪 Issue，在隔离分支与热环境中完成编码实现、局部黑盒验收、按需根因修复与 PR CI 全量回归合流 |
+| **处理单位** | 系统公共基线、完整业务子系统（Bounded Context） | 单条垂直切片 Issue（以及由 `depends_on` 组成的并行交付网） |
+| **核心产出** | 仓库 `docs/` 权威设计、根目录 `ASSETS.md` 资产看板、托管平台上的标准 Issues | 严格限定 `write_paths` 的业务代码、集中式 `tests/` 黑盒用例与 `tests/FLOWS.md` 动线看板、CI 全绿的 PR/MR 合并记录 |
+| **质量模型** | 零 Token 结构门禁 + 独立交叉审查（Author → Reviewer → Fresh Reviewer） | 零 Token 静态底线 + 两层真实黑盒测试 + 2 轮只读根因熔断（T4 高危按需叠加专项安全/迁移闸口） |
+| **交接与状态载体** | Git 仓库 `docs/` + `ASSETS.md` | 平台无关的 Issue + Branch/Worktree + PR/MR + CI/CD + `tests/FLOWS.md` |
 
-## 2. 专精工作流目录（S0–S5 设计态 + S6–S11 Issue/CI 执行态）
+两层之间通过 `agentic-delivery-planner` 单向桥接：设计层发布标准 Issue 交给执行层消费；执行层在实现期仅当遇到上游设计矛盾（触发 DCR）或公共 UI 组件缺口（触发 UI 迭代）时，才逆向回流设计层修订单一事实源。
 
-| 阶段关注点 | 工作流 / 套件 | 当前形态与位置 | 正式出口（ASSETS.md 登记目录与产物） | 独立演进方式 |
-| --- | --- | --- | --- | --- |
-| **S0 全局定界与公共技术基线** | **自由沉淀（非强制 Workflow）** | 人机自由对话沉淀 | 会话结束前用资产看板工具登记要交给后续工作流的目录 | 系统愿景、子系统划分、技术栈、ADR、跨子系统共享模型与全局错误/观测约定，按需自由演进 |
-| **S1/S2 视觉与组件基线** | **[agentic-ui-system](../../agentic-ui-system/README.md)** | 蓝图已独立构建（Vue 3 + TS + Tailwind/CSS Vars） | 收尾调用资产看板工具登记本次目录；未登记则本工作流未完成 | 体系外前置初始化（`bootstrap`），后续缺组件或调样式随时循环迭代（`iterate`） |
-| **S2/S3 子系统整体设计** | **[agentic-admin-spec](../../agentic-admin-spec/README.md)**（后台/中台域）<br>*(未来按需扩展前台 C 端 / 纯后端服务等专项套件)* | 后台域已独立落地（含蓝图、Schema、门禁脚本、`.dwf.ts`） | 收尾调用资产看板工具登记本次模块目录；未登记则本工作流未完成 | 以整个子系统为单位完成 Walking Skeleton、OOUX/ORCA、Event Modeling、Floorplans、六态原型与 16 条交叉审计 |
-| **S4/S5 收口、拆解与幂等提单** | **[agentic-delivery-planner](../../agentic-delivery-planner/README.md)** | 蓝图已独立构建（支持 `plan_only` / `plan_and_publish`） | 收尾调用资产看板工具登记本次计划目录，并在目标平台提起真实 Issues；未登记则本工作流未完成 | 跨子系统一致性审计；拆解无环 Issue DAG；经人工 `Escalation` 拍板后，按 `plan_key` 平台无关幂等提起 Milestone 与 Issues |
-| **S6–S11 实现与交付** | **Issue + CI/CD 驱动实现流** | 平台无关执行规范（见 [Issue 标准载荷与执行层动态拼装规范](../../agentic-delivery-planner/blueprint/03-Issue标准载荷与执行层动态拼装规范.md)） | 平台 Issues、PR/MR、CI/CD 与 Verify 证据、人工 Release 决定 | 领取任务的 Agent 读 Issue 处方按 T1–T4 现场拼装积木，借助 CLI（`gh`/`glab` 等）或平台 Skill 驱动开发、验证与合并发布 |
-
----
-
-## 3. 工作流协作拓扑
+## 2. 全局协作拓扑
 
 ```mermaid
 flowchart TB
-    S0["S0: System Charter & Context Map<br/>系统愿景、子系统划分与演进路线"] --> F1
-    S0 --> F2
+    subgraph DESIGN["设计层（仓库 docs/ + ASSETS.md，支持多子系统并发与多波次滚动）"]
+        direction TB
+        S0["S0 公共基线与定界<br/>Charter / Context Map / 架构 ADR / 共享契约"]
+        UI["agentic-ui-system<br/>视觉语言 + 三层 DTCG Tokens + Vue 3 组件库"]
+        SUB["子系统整体设计套件<br/>agentic-admin-spec（后台域）/ 遵循接入协议扩展其他域"]
+        DP["agentic-delivery-planner（Plan / Apply）<br/>C1–C8 审计 → 曳光弹/SPIDR 拆单 → 自动派生处方 → 幂等提单"]
 
-    subgraph FOUND["公共基线层（可前置初始化，可独立循环迭代）"]
-        direction LR
-        F1["agentic-ui-system<br/>风格 + 三层 Tokens + Vue 3 组件库"]
-        F2["System Architecture & Shared Contracts<br/>技术架构、ADR 与跨子系统共享契约"]
+        S0 --> UI
+        S0 --> SUB
+        UI --> SUB
+        SUB --> DP
     end
 
-    F1 --> SUB
-    F2 --> SUB
+    DP -->|"登记 ASSETS.md<br/>幂等发布 5 区块正文 + 隐藏 issue-envelope"| FRONTIER
 
-    subgraph SUB["S2/S3: 子系统整体设计层（按业务形态选配专精工作流）"]
-        direction LR
-        SUB1["agentic-admin-spec<br/>后台/中台子系统整体设计 + 六态原型"]
-        SUB2["其他领域专项工作流（按需扩展）<br/>如前台 C 端 / 纯后端服务"]
+    subgraph EXEC["执行层（平台无关 Issue + PR/MR + CI/CD，多 Issue 并发执行与合流）"]
+        direction TB
+        FRONTIER["就绪前沿 ready_frontier<br/>并发领取无未解 depends_on 的 Issues"]
+        B["Builder 会话（隔离 Worktree + 热环境 / 仅写 write_paths）"]
+        T["E2E Tester 会话（只读业务 / 仅写 tests/，局部黑盒验收）"]
+        INV["只读 Investigator 会话（连挂 2 轮强制熔断查根因）"]
+        CI["单一 PR/MR + 平台 CI（受影响子系统全量黑盒回归 + 治理门禁）"]
+
+        FRONTIER --> B
+        B -->|"编译 + 静态底线通过"| T
+        T -->|"Fail-Fast 现场包（跨会话直连）"| B
+        T -.->|"同一失败连挂 2 轮熔断"| INV
+        INV -->|"输出最小修复契约"| B
+        T -->|"局部黑盒全绿"| CI
+        CI -.->|"CI 失败：同 PR 分支原地修复"| B
+        CI -->|"合并主干并关闭 Issue：解锁下游依赖"| FRONTIER
     end
 
-    SUB --> ASM["S4/S5: agentic-delivery-planner<br/>跨子系统审计 + Steel Thread/SPIDR 拆单 + 人工拍板 + 幂等提单"]
-    ASM -->|"登记计划目录到 ASSETS.md<br/>并幂等提起平台 Issues"| EXEC["S6–S11: Issue + PR/MR + CI/CD 驱动实现<br/>按 T1–T4 难度现场拼装执行积木"]
-
-    EXEC -.->|"实现期发现组件缺口"| F1
-    EXEC -.->|"实现期发现设计/基线缺陷（写目录变更说明）"| SUB
+    EXEC -.->|"发现组件缺口"| UI
+    EXEC -.->|"发现上游设计矛盾（DCR）"| SUB
 ```
 
----
+## 3. 人机边界与人类注意力预算全景（Human-in-the-Loop）
 
-## 4. `docs/` 权威事实源编排规范（与 Issue / CI 平台的分工）
+人类工程负责人（Owner）的注意力是最稀缺的资源。整套架构在设计层与执行层划清了**“必须人工拍板的闸口”**与**“默认无人值守自治的区间”**：
 
-废止 `docs/requirements/REQ-*.md` 后，目标项目的 `docs/` 不再充当任务追踪表或单需求工单池。下面是一种按稳定度组织设计文档的样子，不是 `ASSETS.md` 的必填清单，也不要求资产一定放在这些路径。工作流收尾时自己决定标识和路径，但必须登记。
+| 阶段域 | 人类介入节点 | 审阅材料 | 人类做出的决定 | 其余区间的系统自治行为 |
+| --- | --- | --- | --- | --- |
+| **设计层** | **1. S0 愿景与边界定界** | Charter、Context Map、技术栈 ADR | 拍板系统边界、子系统划分与核心技术选型 | 无 |
+| **设计层** | **2. 子系统演进范围锁定** | 子系统 `00-scope.json`（演进台阶与 `outOfScopeList`） | 锁定本波次做什么、明确不做什么 | 后续建模、图表、原型与交叉审计自动推进 |
+| **设计层** | **3. 交付计划 Plan → Apply** | `roadmap.md` 与 `rendered-issues/` 预览 | 审阅拆单粒度与依赖合理性，满意后执行 `--apply` | C1–C8 审计、拆单、处方派生与终审自动完成并干净退出 |
+| **设计层** | **4. Class C 公共基线破坏性变更** | 基线变更说明与受影响子系统清单 | 批准破坏性架构/契约/UI 变更 | 非破坏性基线补充按需迭代 |
+| **执行层** | **5. 熔断未收敛（`blocked`）或设计冲突（DCR）** | Investigator 根因报告或 DCR 变更包 | 裁决业务取舍或批准回流设计层修订 | **T1–T3 常规开发、局部黑盒验收、2 轮内直连修复与 PR CI 全程无人值守** |
+| **执行层** | **6. 测试安全红线告警** | CI 拦截报告（删测、`.skip`、断言缩水） | 确认为合法规格缩减还是误删回归测试 | 正常新增与带设计归因的合法更新自动放行 |
+| **执行层** | **7. T4 高危合并与发布审批** | 专项安全/迁移回滚复核结论 + CI 绿灯 | 批准涉及资金、鉴权、不可逆 DDL 或破坏性 API 的合并 | T1–T3 达到 CI 全绿即可按常规策略合并 |
 
-```text
-docs/
-├── 00-charter/                    # S0: 系统愿景、边界、子系统 Context Map、演进波次总览
-│   ├── charter.md
-│   └── context-map.md
-├── 01-foundation/                 # 公共基线（跨子系统共享，独立演进）
-│   ├── architecture/              # 系统级架构、部署拓扑与 ADR
-│   ├── shared-contracts/          # 跨子系统共享模型、事件/API 协议、错误码、权限与观测基建
-│   └── ui-system/                 # 可选：指向资产看板上 UI 规范与组件库目录的阅读索引
-├── 02-subsystems/                 # S2/S3: 按“子系统”组织的完整设计（彻底取代 REQ-*）
-│   └── <subsystem-id>/            # 例如 catalog/、order/
-│       ├── 00-scope.json          # 演进台阶（L1-a~L3）、单向逻辑闭包、明确不做清单
-│       ├── SPEC.md                # 融合工程规格书（DDL / API / 状态机 / 页面规则 / 测试用例）
-│       ├── diagrams/              # Diagram-as-Code 源码（DBML / Mermaid / XState 等）
-│       ├── prototype/             # 可选：六态可交互原型
-│       └── audit-report.json      # 独立交叉审查结论
-├── 03-delivery-plan/              # S4/S5: 整体落地排期与平台无关 Issue 蓝图
-│   ├── roadmap.md                 # 跨子系统演进波次与依赖顺序
-│   └── issues-plan.json           # 结构化 Milestone / Issue 清单（含 docs 锚点与验收标准）
-```
+## 4. 系统级交接总线（Core System Bus Contracts）
 
-项目根目录的 `ASSETS.md` 一开始是空表，只有 `asset | summary | path` 三列。工作流收尾时用 `tools/asset_board.py register` 追加本次目录。没有这一行，下游不把该目录当资产。设计要改时，在对应资产目录写一份短说明，改完后看板仍指向同一目录。
+所有 L3 工作流与角色之间不依赖口头摘要或隐式内存状态，而是通过 **5 个标准化交接契约对象**耦合，任何新接入的工作流只需生产或消费对应契约即可融入全局：
 
-### `docs/` 与 Issue / CI 平台的严格分工
-
-| 维度 | 仓库 `docs/`（设计态事实源） | Issue + PR/MR + CI/CD（执行态驱动器） |
-| --- | --- | --- |
-| **回答的问题** | 系统现在应该长什么样、为什么这样设计 | 这一步要落地什么、谁在做、CI 和验收过了没有 |
-| **内容边界** | 权威架构、共享契约、子系统完整规格、原型与审计证据 | 任务目标、写范围（`write_paths`）、前置 Issue 依赖、**指向 `docs/` 章节的精确锚点**、验收标准、CI 检查与 PR/MR 评审记录 |
-| **平台适配** | 完全静态与平台无关 | 不绑定特定厂商；支持任意提供 Issue 与 CI/CD 的平台，由 Agent 自行调用 `gh` / `glab` / API 或加载对应平台操作 Skill |
-| **禁止事项** | 禁止在 `docs/` 中维护人工同步的进度游标、个人待办或工单状态 | 禁止在 Issue 正文里大段复制设计文档（防漂移）；禁止在 Issue 评论里口头改设计而不回写 `docs/` |
-| **设计变更回流** | 发现设计缺陷时，在对应资产目录写一份短说明，由该资产的工作流改目录里的正文 | 关联 Issue 标记阻塞（如 `blocked::design`），目录改完后更新 Issue 锚点并继续实现 |
-
----
-
-## 5. 权威关注点表（S0–S11）
-
-S0–S11 仅作为覆盖检查与审计标签，不构成全局运行时状态机。
-
-| 标签 | 关注点 | 主责工作流 / 执行载体 | 完成证据 |
+| 交接对象 | 生产方 → 消费方 | 承载位置 | 不可变核心契约字段 |
 | --- | --- | --- | --- |
-| **S0** | 系统意图与子系统边界 | System Charter & Context Map | 人工确认的 Charter 与 Context Map |
-| **S1** | 范围锁定与演进定界 | 各子系统专精工作流（如 `agentic-admin-spec` Stage 0） | 人工锁定的演进边界、闭包与 `outOfScopeList` |
-| **S2** | 架构、视觉基线与子系统设计 | `agentic-ui-system`、System Architecture、子系统专精工作流 | Tokens/组件门禁、架构 ADR、子系统设计审查 |
-| **S3** | 共享契约与子系统接口/数据契约 | Shared Contracts、子系统专精工作流 | 契约 Schema 与独立契约审查 |
-| **S4** | 跨子系统落地排期与 Issue 拆解 | System Assembly & Issue Planner | 无环依赖图、`write_paths` 划分与 `issues-plan.json` |
-| **S5** | 完备性审计与就绪签发 | 子系统交叉审查 + System Assembly Readiness 签发 | 独立审查说明，以及 `ASSETS.md` 上本次登记的计划目录 |
-| **S6** | 编码实现与集成 | Issue → 分支 / PR(MR)（Builder / Worktree） | 构建、单测、类型检查与 CI 绿灯 |
-| **S7** | 独立验证 | PR/MR 关联的 Verify（Delivery / QA / E2E + CI） | 独立 Reviewer 结论、浏览器/API 实证 |
-| **S8** | 根因调查 | 缺陷 Issue（只读 Investigator） | 因果模型与修复方案 |
-| **S9** | 修复与定向复验 | 修复 PR/MR + 独立 Targeted 验证 | 定向复验通过后重跑完整 Verify |
-| **S10** | 验收与发布审计 | Milestone / PR(MR) 验收与审计 | 验收结论、迁移/回滚审计报告 |
-| **S11** | 发布决定 | 人工审批合并与 CI/CD Release | 明确人工合并与发布授权 |
+| **1. 资产看板条目** | 各设计层工作流 → 下游设计工作流 / `delivery-planner` | 根目录 `ASSETS.md` | `asset`（唯一标识）、`summary`（摘要）、`path`（真实存在目录） |
+| **2. 标准 Issue 载荷** | `delivery-planner` → 执行层调度 / Builder / Tester | 托管平台 Issue + `issues-plan.json` | 可见 5 区块（目标/Out of Scope、`docs_anchors`、`write_paths`、依赖、1:1 绑定命令的 AC）+ 隐藏 `issue-envelope`（`plan_key`、`subsystem_id`、`difficulty_tier`、`risk_tags`、`human_gates`） |
+| **3. 设计变更请求（DCR）** | 执行层（Builder / Tester / Investigator）→ 设计层对应资产工作流 | 对应设计资产目录的变更说明 + Issue `blocked::design` 标签 | 来源 `plan_key`、冲突 `docs_anchors`、矛盾事实证据、目标归属（`foundation` / `ui-system` / `<subsystem>`）、期望修订方向 |
+| **4. 失败现场包 / 修复契约 / 测试归因** | Tester → Builder（直连）；Investigator → Builder（熔断）；Tester → PR/CI（存量改测） | 会话直连载荷 / PR 描述 | 现场包（复现步骤、Trace/截图、控制台、HTTP 报文、服务端时间窗日志、`AC-ID`）；修复契约（根因、涉及文件、最小改动约束）；测试归因（旧用例 → 新 `docs_anchors` → 变更理由） |
+| **5. 动线看板条目** | E2E Tester → 后续所有 Tester / 门禁脚本 | `tests/FLOWS.md` | `flow`（业务动线名）、`subsystem`、`covers`（覆盖范围）、`file`（语义化测试文件路径） |
 
----
+## 5. 变更分级（Class A / B / C）跨层路由
 
-## 6. 变更分级（Class A / B / C）
+不同量级的研发变更按风险分级匹配对应的设计层与执行层路径：
 
-变更分级同时决定“需要触发哪些设计工作流”以及“在 Issue / CI 平台中如何流转”：
-
-| 级别 | 定义 | 设计态路径（S0–S5） | 执行态路径（S6–S11 Issue + CI/CD） |
+| 级别 | 适用场景 | 设计层路径 | 执行层路径 |
 | --- | --- | --- | --- |
-| **Class A 局部修正** | 不改子系统领域模型、契约或公共基线（如单模块 Bug 修复、文案/样式微调） | 跳过完整子系统重设；在 Issue 中附带轻量 `Change Brief`（目标、影响面、`write_paths`、验证与回滚）并经独立确认分级 | 直接创建局部修正 Issue → PR/MR + CI → 受影响范围 Verify → 合并 |
-| **Class B 子系统功能演进** | 在既有公共基线下，新增一个子系统或推进某子系统的下一个演进台阶（如 `L1-a → L1-b`） | 运行对应子系统专精工作流（如 `agentic-admin-spec`）并登记 `ASSETS.md` → 运行 `agentic-delivery-planner` 增量拆单与提单 | 按 Issue 难度（T2/T3）现场拼装执行积木 → PR/MR + CI 与验收 |
-| **Class C 公共基线变更** | 改变子系统边界、技术架构、共享契约，或对 `agentic-ui-system` 做破坏性变更 | **必须人工确认** → 更新对应基线目录并写入破坏性变更短说明 → 重跑受影响子系统设计与 `agentic-delivery-planner`（按 `plan_key` 更新活跃 Issue 锚点） | 挂起受影响的活跃 Issue，待目录与锚点更新后按 T4 执行底线恢复实现 |
+| **Class A 局部修正** | 单模块缺陷修复、文案或样式微调，不改变领域模型、外部契约与公共基线 | 跳过子系统重设；在 Issue 中附带轻量 `Change Brief`（目标、影响面、`write_paths`、验收命令与回滚方式） | 单 Issue 局部黑盒验收 → 单一 PR/MR + 受影响子系统 CI 回归 → 合并 |
+| **Class B 子系统功能演进** | 在既有公共基线下新增子系统，或推进子系统进入下一个演进台阶（如 `L1-a → L1-b`） | 运行对应子系统专精工作流并登记 `ASSETS.md` → 运行 `agentic-delivery-planner`（Plan/Apply）增量拆单与幂等提单 | Builder ↔ E2E Tester 直连局部验收（2 轮熔断 Investigator）→ 单一 PR/MR + 子系统全量黑盒 CI → 合并 |
+| **Class C 公共基线变更** | 调整子系统边界、核心技术架构、共享契约，或对 `agentic-ui-system` 做破坏性变更 | **人工确认** → 更新基线目录并写入破坏性变更短说明 → 重跑受影响子系统设计与 `agentic-delivery-planner`（按 `plan_key` 幂等刷新活跃 Issue 锚点） | 挂起受影响活跃 Issue，待锚点刷新后按 `T4` 高危底线执行（含专项安全/迁移回滚复核与人工合并闸口） |
 
----
+## 6. 向 L3 与 L4 的结构展开
 
-## 7. 共同边界
+- **向 L3 展开（[L3 动态工作流编排总纲](../l3-workflows/README.md)）**：设计层按专业域拆分为独立 Workflow（`agentic-ui-system`、`agentic-admin-spec`、`agentic-delivery-planner`）；执行层落地为单 Issue 两层黑盒执行工作流（`L3-wf-issue-execution.md`）；每个 Workflow 均在 L3 以独立蓝图讲透理念、编排、契约与结果预期。
+- **向 L4 展开（[L4 ZCode 原生机制](../l4-mechanisms/README.md)）**：跨工作流共用的协作机制（Agent Team 与 Skill 挂载、交叉审查、返工路由与 DCR、停顿恢复）以及 ZCode 平台底层原语（`ASSETS.md`、Run/Journal、Routing Kit、`world.run` 与 Worktree），统一归口在 L4。
 
-1. 工作流之间**不共享 run、journal、会话或内存状态**，只通过项目根目录的 `ASSETS.md` 和各自目录里的正式产物交接。每个工作流的最后一步必须登记；未登记的产出对其他工作流不可见。
-2. 公共基线工作流（`agentic-ui-system`、技术架构与共享契约）支持随时独立循环迭代。破坏性变更写在该资产目录的短说明里，下游重读目录后再决定要不要改自己的规格。
-3. 进入 Issue 批量落地前，必须通过 S4/S5 的跨子系统一致性与无环依赖校验，避免把设计冲突带入代码阶段。
-4. 任何专精工作流的细节规范归属其自身目录（如 `agentic-ui-system/blueprint/`、`agentic-admin-spec/blueprint/`），平台操作细节归属对应平台 Skill 或执行 Agent，本总纲只约束全局架构边界、目录编排与跨工作流接口。
+## 7. 全局硬边界
+
+1. **目录即事实，看板即入口**：设计层产出必须登记到 `ASSETS.md`，执行层黑盒用例必须双向登记到 `tests/FLOWS.md`；未登记产物对下游不可见。
+2. **设计归 `docs/`，执行归 Issue/CI**：严禁在 Issue 评论或业务代码中口头修改设计，上游设计变更一律回流设计层修订 `docs/` 并刷新 Issue 锚点。
+3. **平台无关**：设计资产、工单结构与执行编排均不绑定特定托管平台，具体远端操作由 CLI（`gh` / `glab` / API）或平台操作 Skill 承载。

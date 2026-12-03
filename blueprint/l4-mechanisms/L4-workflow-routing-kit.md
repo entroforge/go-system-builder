@@ -29,19 +29,19 @@ route-core.ts --去掉 export--> route-kit.ts
 
 ## 3. 路由模型
 
-`WorkflowId` 包含 Program 场景工作流、`requirement_design` 和 `implementation`。跨工作流路由必须通过 `targetWorkflow` 明确目标。
+`WorkflowId` 覆盖设计层专精工作流（如 `agentic-ui-system`、`agentic-admin-spec`、`agentic-delivery-planner`）与执行层单 Issue 工作流。跨工作流路由必须通过 `targetWorkflow` 明确目标。
 
 ### RouteKind
 
 | 路由 | 目标局部阶段或工作流 | 用途 |
 | --- | --- | --- |
 | `continue` | `to` 指定或当前局部阶段 | 正常推进 |
-| `revise` | `to` 指定 | 作者—审查修订 |
-| `investigate` | Implementation / Investigate | 实现缺陷调查 |
-| `repair` | Implementation / Repair | 执行修复合同 |
-| `reverify` | Implementation / Verify | 修复后完整验证 |
-| `reaccept` | Implementation / Accept & Audit | 验收或审计驳回 |
-| `return_to_design` | `targetWorkflow` 指向具体 Program 场景或 Requirement Design | 跨工作流回退 |
+| `revise` | `to` 指定 | 设计层作者—审查修订 |
+| `investigate` | 执行层只读 Investigator（2 轮熔断触发） | 实现缺陷根因调查 |
+| `repair` | 执行层 Builder 同分支修复 | 执行现场包或修复契约 |
+| `reverify` | 执行层局部黑盒验收 / PR 全量 CI | 修复后重验 |
+| `reaccept` | 执行层 T4 高危专项复核 | 高危审计驳回重做 |
+| `return_to_design` | `targetWorkflow` 指向具体公共基线或子系统设计工作流 | 跨层回退设计 |
 | `wait_human` | 无 | 人工决定 |
 | `blocked` | 无 | 无法安全继续 |
 | `complete` | 无 | 正常结束 |
@@ -133,37 +133,25 @@ while (!isTerminalRoute(route) && !isCrossWorkflowRoute(route) && !isHumanRoute(
 
 ## 7. 跨工作流回退
 
-`createDesignChangeRequest` 把设计缺陷转换为标准 DCR。DCR 必须包含 `target` 和 `impacted_req_ids`：
+`createDesignChangeRequest` 把上游设计缺陷转换为标准变更说明 / DCR，明确 `target`（`subsystem` 或 `foundation`）与受影响的 `plan_key` 列表：
 
-- `target: requirement`：重开 Requirement Design；
-- `target: program`：按 `program_scenario` 重开对应 Program 场景，列出所有受影响 REQ，随后运行 Program Assembly。
+- `target: subsystem`：回退对应子系统设计工作流（如 `agentic-admin-spec`）修订；
+- `target: foundation`：回退公共技术基线或 `agentic-ui-system` 修订，随后由 `agentic-delivery-planner` 幂等刷新受影响 Issue 锚点。
 
 ```text
-Implementation Finding
+执行层发现上游设计冲突
   -> return_to_design(targetWorkflow)
-  -> DCR 落盘
-  -> implementation-manifest.status = waiting_design
+  -> DCR 落盘且受影响 Issue 标记 blocked::design
   -> 工作流返回
-  -> 主会话决定重开哪个工作流
-  -> target workflow 消费 DCR
-  -> 新 Program Manifest 或 Design Manifest
-  -> Implementation 影响分析与重验证
+  -> 对应设计层工作流修订资产目录
+  -> delivery-planner 按 plan_key 刷新 Issue 锚点
+  -> 原 PR 分支恢复修复并重跑两层黑盒验证
 ```
-
-DCR 包含来源工作流、来源局部阶段、Finding、证据、当前基线 Manifest 版本、target、`program_scenario`、受影响 REQ、影响范围和期望结果。
-
-`revalidationScope` 根据变更领域给出最小重新验证局部阶段：
-
-- `evidence → Accept & Audit`
-- `contract/task → Build + Verify`
-- `requirement/architecture → Build + Verify + Accept & Audit`
-
-最终范围仍由工作流和 Reviewer 根据实际影响确认。
 
 ## 8. Checkpoint 与 Report
 
 - 每次路由变化立即 `report`；
-- DCR、RepairContract、Targeted 和 Verify 报告写正式路径；
+- DCR、现场证据包与修复契约写正式路径；
 - board 只是 report 的投影；
 - return 区分 `complete`、`waiting_design`、`waiting_human`、`blocked`；
 - 不把 `waiting_design` 或 `blocked` 写成完成。
@@ -173,7 +161,7 @@ DCR 包含来源工作流、来源局部阶段、Finding、证据、当前基线
 1. 每个工作流定义 `executePhase(phase, route)`；
 2. 局部阶段只返回 `PhaseOutcome`，不自行决定跨工作流跳转；
 3. 所有 Finding 先分类，再进入统一路由；
-4. 设计缺陷按 target 分别走 Program Design 或 Requirement Design，普通实现缺陷走 Investigate/Repair；
+4. 上游设计缺陷按 target 回退公共基线或对应子系统设计工作流，普通实现缺陷留在执行层直连修复与 2 轮 Investigator 熔断回路；
 5. Human Release 驳回根据类型路由到 Investigate、Accept & Audit 或 DCR；
 6. 每条链路复用同一份 `DEFAULT_LOOP_POLICY` 或显式覆盖；
 7. 新回环先写路由测试，再接入工作流。

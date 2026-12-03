@@ -75,7 +75,24 @@ amend 时保持子 Agent 名称和未变 ask 字节稳定，才能命中缓存�
 - `artifact.*` 发布用户保留的交付物；
 - 最终 return 是给主 Agent 的紧凑交接，不重复 artifact 的全部内容。
 
-## 8. 作者约束
+## 8. 会话启动与审批边界
+
+Agent 侧 `CreateSession` 创建的是 Desktop 可见会话，但工具只暴露 `project`、`prompt`、`model` 等参数，不暴露 `mode` / `permissionMode`；未传模式时由 app-control 回退为 `build`。
+
+因此本项目采用以下默认约定：
+
+- 继续使用 `CreateSession` 的默认模式，不切换为 yolo，也不使用 CLI headless 绕行；
+- 工作流首次启动或遇到权限确认时，由用户直接审批；
+- 审批后工作流按原形态继续执行，不把权限配置写进 skill、persona 或工作流脚本；
+- 不把 `CreateSession` 描述为可预设权限的无人值守入口。
+
+官方权限说明见[安全操作确认](https://zcode.z.ai/cn/docs/safety-confirm)。Desktop UI 的项目默认模式继承只适用于 UI/client 创建的会话，不改变上述 Agent 工具边界。
+
+动态工作流的子 Agent 权限在**工作流启动时**从父会话派生：`plan` 会归一化为 `build`，其余模式直接继承；`agent()` 的 persona 参数只支持 `system`、`model`、`budget`，不支持单独设置权限模式。因此，当 `CreateSession` 以默认 `build` 模式启动后，工作流内的子 Agent 也会是 `build`，执行写文件或命令时继续请求审批。
+
+若希望子 Agent 不再逐次审批，必须先把**父会话**切换为 `guarded` 或 `yolo`，再启动新的工作流 run。已经启动的 run 使用启动时记录的 `subagentPermissionMode`，随后切换父会话模式不会自动改写该 run。
+
+## 9. 作者约束
 
 - 不嵌套工作流；
 - 不在 fan-out callback 中放置 hole；

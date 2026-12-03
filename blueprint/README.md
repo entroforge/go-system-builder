@@ -1,21 +1,55 @@
 # 工程蓝图
 
-blueprint 是人类与 agent 建立设计共识的入口，也是框架维护者的全局开发指引，只保存 L1～L4 的现行设计。它采用**“形散而神不散”**的总体架构：S0–S5 设计态由多个独立专精的工作流套件按**系统/子系统整体设计**分域推进（彻底废止“一 REQ 一设计”），通过 `docs/` 权威事实源与项目根目录的 `ASSETS.md` 串联；S6–S11 执行态交由平台无关的 **Issue 与 CI/CD（PR/MR）** 驱动落地（不绑定 GitHub、GitLab 或特定平台）。
+blueprint 是人类与 agent 建立设计共识的入口，也是框架维护者的全局开发指引，只保存 L1～L4 的现行设计。它采用**“设计层与执行层彻底解耦、形散而神不散”**的总体架构：设计层（S0–S5）由多个独立专精的工作流套件按**系统与子系统整体设计**分域推进，通过 `docs/` 权威事实源与项目根目录的 `ASSETS.md` 串联并幂等发布标准 Issue；执行层（S6–S11）交由平台无关的 **Issue + PR/MR + CI/CD** 驱动，以两层黑盒测试、跨会话直连熔断与 Skill 化角色挂载高效交付。
 
-| 层级 | 回答的问题 | 入口 |
+| 层级 | 定位与职责 | 入口 |
 | --- | --- | --- |
-| L1 原则 | 为什么这样设计，哪些边界必须守住 | [设计原则](l1-principles/L1-design-principles.md) |
-| L2 工作流与 `docs/` 编排 | S0–S5 专精工作流版图、`docs/` 与 Issue/CI 平台分工、S0–S11 关注点表与变更分级 | [工作流目录与 docs 编排](l2-workflows/README.md) |
-| L3 动态工作流 | 工作流如何编排、Agent 如何组队、审查和返工如何闭环、停顿如何治理 | [工作流索引](l3-workflows/README.md) |
-| L4 原生机制 | ZCode 运行时、资产看板、Issue 桥接契约、幂等与治理 | [机制索引](l4-mechanisms/README.md) |
+| **L1 原则层** | 为什么这样设计、演进动机与不可妥协的工程红线 | [设计原则](l1-principles/L1-design-principles.md) |
+| **L2 宏观架构层** | 设计层与执行层的全局解耦、5 个系统级交接契约、7 个人工闸口、多波次演进与变更分级 | [L2 总纲入口](l2-workflows/README.md)（[设计层](l2-workflows/L2-design-layer.md) / [执行层](l2-workflows/L2-execution-layer.md)） |
+| **L3 具体工作流层** | **1 个 Workflow = 1 份完整蓝图**（`L3-wf-*.md`），逐一讲透理念、边界、阶段状态机、数据契约、预期结果与理论依据 | [L3 Workflow 索引](l3-workflows/README.md) |
+| **L4 横切机制与平台底座** | 跨工作流复用的通用协作机制（Agent Team 与 Skill 挂载、交叉审查、返工路由与 DCR、停顿恢复）与 ZCode 平台原语 | [L4 机制与底座索引](l4-mechanisms/README.md) |
 
 ### 已独立构建的专精工作流套件
 
 | 套件 | 负责领域 | 独立蓝图与实现入口 |
 | --- | --- | --- |
-| **UI Design System** | 视觉风格、三层 DTCG Tokens、Vue 3 组件库（前置初始化 + 循环迭代） | [agentic-ui-system](../agentic-ui-system/README.md) |
-| **后台/中台子系统设计** | 后台子系统整体设计（OOUX/ORCA、Event Modeling、Floorplans、六态原型、16 条审计） | [agentic-admin-spec](../agentic-admin-spec/README.md) |
-| **S4–S5 收口与幂等提单** | 跨子系统一致性审计、演进波次与 Issue DAG 拆解、人工拍板与平台无关幂等提单 | [agentic-delivery-planner](../agentic-delivery-planner/README.md) |
+| **UI Design System** | 视觉语言、四维 DTCG Tokens、Vue 3 组件库（`bootstrap` 初始化 + `iterate` 循环演进） | [agentic-ui-system](../agentic-ui-system/README.md) |
+| **后台/中台子系统设计** | 后台子系统整体设计（OOUX/ORCA、Event Modeling、Floorplans、六态原型、16 条审计与零上下文盲测） | [agentic-admin-spec](../agentic-admin-spec/README.md) |
+| **S4–S5 收口与幂等提单** | Terraform 式 Plan/Apply、C1–C8 跨子系统审计、曳光弹/SPIDR 拆单、确定性派生处方与零 Token 幂等提单 | [agentic-delivery-planner](../agentic-delivery-planner/README.md) |
+
+## Blueprint 分层治理框架（维护与增删机制宪法）
+
+为确保整套蓝图在长期迭代、增删工作流或演进机制时始终保持**结构纯净、条理清晰、基石稳固**，所有维护动作必须遵守以下三条治理铁律：
+
+### 1. 四层归属判定法（严禁跨层混写）
+
+新增或修改任何概念、规则、工作流或机制时，必须先按以下判据确定唯一归属层：
+
+| 内容性质 | 唯一归属层 | 禁止越界 |
+| --- | --- | --- |
+| 价值观、工程哲学、历史教训、设计动机与全局底线 | **L1**（`l1-principles/`） | 不把具体状态机或脚本参数写进 L1 |
+| 两层宏观拓扑、全局交接总线、人类介入边界、多波次与并发全景 | **L2**（`l2-workflows/`） | 不写历史对比包袱，不展开单个工作流内部细枝末节 |
+| 单个独立 Workflow 从理念、边界、阶段编排、契约到交付预期的完整蓝图 | **L3**（`l3-workflows/L3-wf-*.md`） | **L3 只放具体 Workflow**；严禁把跨工作流横切机制混放进 L3 |
+| 被 ≥ 2 个 Workflow 复用的通用协作机制，或 ZCode 平台原语与基础设施 | **L4**（`l4-mechanisms/`） | 不在 L4 重复定义具体业务工作流的阶段目标 |
+
+### 2. 纯绿地叙事与权威论证标准（保持文档纯净度）
+
+- **面向零上下文冷读者**：假定下一位读者（人类或 Agent）没有任何过往聊天记忆与旧版背景，仅凭 L1 → L2 → L3 → L4 即可完整重建系统全局心智模型与决策粒度。
+- **L2–L4 严禁历史拐杖**：凡属“过去怎么做、旧式方案有哪些问题、为什么推倒重来”的动机叙事，一律收敛在 **L1**；L2、L3、L4 正文以全新绿地视角直接阐述现行架构与设计，不出现“不再像早期那样”“废止旧协议”等历史对比补丁。
+- **关键设计必有理论或业界实践锚点**：每个 L3 Workflow 与 L4 核心机制均须说明推导依据，并附带经核实的一手行业标准、学术/架构文献或成熟工程实践链接（如 Bounded Context、ADR、W3C DTCG/WCAG、Walking Skeleton、OOUX、Event Modeling、Terraform Plan/Apply、SPIDR、Testing Trophy、Merge Queue、Circuit Breaker、Temporal Durable Execution 等），杜绝无依据的拍脑袋约定。
+- **统一 L3 Workflow 叙事骨架**：每份 `L3-wf-*.md` 按固定六段脉络展开——`1. 定位与设计理念 → 2. 输入、输出与边界 → 3. 阶段编排与状态机 → 4. 核心机制、角色与数据契约 → 5. 交付结果、质量预期与下游交接 → 6. 理论依据与业界实践支撑`。
+
+### 3. 增、改、删机制的五步维护协议
+
+1. **新增业务域 Workflow**：先核对是否满足 L2 五条接入协议 → 在 `l3-workflows/` 新增独立 `L3-wf-<domain>.md` 并登记至 `l3-workflows/README.md` → 在 L2 总纲与拓扑中同步增补一行，不侵入其他 L3 文档。
+2. **新增或修改横切机制**：统一落盘或修订于 `l4-mechanisms/`，并在受影响的 `L3-wf-*.md` 中以精准引用衔接，绝不在多个 L3 文档里复制粘贴同一套规则。
+3. **废弃旧概念或旧文档**：直接删除文件或彻底重写相关段落，并同步清理全仓所有引用与旧术语，严禁保留“已弃用历史说明”或孤儿排错记录。
+4. **守住单一事实源**：各独立套件的脚本源码、JSON Schema 与 Prompt 模板留在各自目录；L3 蓝图负责讲透理念、编排、契约与预期并在文首链接至套件目录，避免双份细则漂移。
+5. **变更合入前四项必检**：
+   - 全仓 `blueprint/**/*.md` 内部相对链接断链数为 `0`；
+   - 已废弃文件名与旧术语残留为 `0`；
+   - L2 与 L3 保持纯绿地叙事，无历史对比包袱；
+   - 本 README 下方《Blueprint 编写与调查范式（禁止删除本节）》完好无损。
 
 ## 阅读与维护
 
@@ -27,7 +61,7 @@ blueprint 是人类与 agent 建立设计共识的入口，也是框架维护者
 
 文档统一使用中文叙述。必要的代码、命令、字段和产品名称保留原名，术语在首次出现时解释；同一概念不反复切换中英文或另造简称。正文直接描述现行约束，不用追加“新版优先于旧版”的方式修订。
 
-历史方案、迁移计划、调查记录、版本日志和测试证据不放在 blueprint。维护历史按[仓库归档约定](../packaging/README.md)保存，Git 保留已提交文档的演化。旧 L3/L4 文件已移除，历史报告和代码注释中的旧路径只表示当时版本，解析时应查对应 Git 提交，不按现行蓝图理解。`BUGS.md` 与 `SIM-08-followup-note.md` 是历史维护记录，其中 S0–S11、Runtime、Hook 等表述不构成现行工作流设计。验证报告必须说明实际源码、平台与执行范围，不能由设计文档的存在推导实现已通过。
+历史方案、迁移计划、调查记录、版本日志和测试证据不放在 blueprint。维护历史按[仓库归档约定](../packaging/README.md)保存，Git 保留已提交文档的演化。旧 L3/L4 文件及历史排错记录已清理移除，历史报告和代码注释中的旧路径只表示当时版本，解析时应查对应 Git 提交，不按现行蓝图理解。验证报告必须说明实际源码、平台与执行范围，不能由设计文档的存在推导实现已通过。
 
 ## Blueprint 编写与调查范式（禁止删除本节）
 
@@ -56,7 +90,7 @@ Blueprint 应延续早期文档严密、深入的设计表达方式，内容则�
 
 调查记录与证据按仓库约定归档，正文保留经梳理后的设计推导、现行规则和必要的实现边界，不搬入调查流水账。尚未解决的冲突应明确呈现其影响，不能包装成已经成立的设计或能力。
 
-按工作流推进，每次深入理解并审查一份文档。工作流不能孤立调查：例如研究 Requirement Design 时要检查 Implementation 是否消费其输出，研究 Implementation 时要理解验证、修复、验收和发布回环。S0–S11 只作为关注点标签和覆盖检查，不恢复全局阶段游标。交叉阅读用于核实边界，不意味着同时批量套写多份正文。
+按工作流推进，每次深入理解并审查一份文档。工作流不能孤立调查：例如研究子系统整体设计与交付规划时要检查执行层是否消费其输出，研究执行层时要理解局部黑盒验收、2 轮根因熔断、CI 子系统回归与设计变更回流。S0–S11 只作为关注点标签和覆盖检查，不恢复全局阶段游标。交叉阅读用于核实边界，不意味着同时批量套写多份正文。
 
 ### 3. L3 工作流的调查主线
 
@@ -64,15 +98,15 @@ Blueprint 应延续早期文档严密、深入的设计表达方式，内容则�
 
 | 主题 | 设计主线与整理角度 | 重点阅读和调查顺序 |
 | --- | --- | --- |
-| 工作流目录与分级 | 哪些工作流存在、各自覆盖哪些关注点、不同变更级别如何组合工作流 | L1 → L2 目录 → 权威关注点表 → Change Class → 工作流声明模板 |
-| Program Design | Charter、Architecture、UI、Prototype、Shared Contracts、REQ Portfolio 如何独立运行并由 Assembly 汇总 | L2 工作流目录 → 对应场景声明 → 场景完成契约 → L3 场景套件编排 → Program Manifest |
-| Requirement Design | 单个 REQ 如何形成可执行、已验证的设计交付包；局部阶段如何衔接；Readiness 如何签发 | L2 声明 → L3 编排 → Readiness Verifier → L4 Workflow Completion → Design Manifest |
-| Implementation | 设计如何变成并行实现、独立验证、验收和发布决定；Readiness Gate 如何守门 | L2 声明 → L3 编排 → Readiness Gate 残余风险 → Implementation Manifest |
-| Agent Team | 角色、Assignment、上下文和产物如何组成团队；独立性如何保证 | 角色定义 → Assignment 契约 → 守门三层 → 审查与修复边界 |
-| 交叉审查 | 作者、Reviewer、Confirmer、Triage 和 Fresh Reviewer 如何分工；深度如何随 Change Class 变化 | 被审产物 → Reviewer persona → Finding 结构 → Confirmer 复现 → 审查深度分级 |
-| 返工路由 | Finding 如何进入调查、修复、重新验证和跨工作流回退；循环如何收敛；漂移如何传播 | Verify Finding → Investigate → Repair → Targeted → Verify；DCR → Assembly → stale Decision |
-| 停顿与恢复 | 人工闸口、escalation 治理、hole 治理、用户停止、脚本错误和副作用幂等如何区分 | L3 停顿设计 → escalation/hole → L4 Runtime 副作用分级 → Manifest 跨运行接续 |
-| 治理 | 工作流如何被观测、评估、约束成本和守住安全边界 | Run Summary → 三类评测指标 → 横切关注点矩阵 → 审查深度分级 |
+| 两层总纲与分级 | 设计层与执行层如何解耦、各工作流如何通过 `ASSETS.md` 与 Issue 交接、Change Class 如何路由 | L1 → L2 总纲（设计层 / 执行层）→ 关注点表 → Change Class |
+| 设计层专精工作流 | 公共基线、`agentic-ui-system`、子系统整体设计（如 `agentic-admin-spec`）如何独立推进并登记 `ASSETS.md` | L2 设计层总纲 → 各套件独立蓝图 → L4 资产看板与完成契约 |
+| 交付规划与提单 | `agentic-delivery-planner` 如何执行 C1–C8 审计、拆解无环 Issue DAG、自动派生处方并 Plan/Apply 幂等提单 | L2 设计层总纲 → 交付规划蓝图 → 确定性门禁与幂等发布脚本 |
+| 执行层与黑盒测试 | 单 Issue 如何在隔离 Worktree 中以两层黑盒测试、跨会话直连熔断与 Skill 化治理交付并走 CI 合并 | L2 执行层总纲 → L3 S6+ 执行与测试治理蓝图 → 治理 Skill 与确定性门禁 |
+| Agent Team 与 Skill 挂载 | 角色双重身份、Skill 必读挂载、Assignment 契约、读写边界与独立性如何保证 | L3 Agent Team → L4 Subagent/Skill 挂载 → 确定性路径白名单校验 |
+| 设计层交叉审查 | 设计层 Author、Reviewer、Confirmer、Triage 和 Fresh Reviewer 如何分工并按风险分级 | L3 交叉审查 → 被审产物 → Finding 复核 → 审查深度分级 |
+| 返工路由与熔断 | 局部验收失败、2 轮根因熔断、CI 失败同 PR 修复与上游设计变更（DCR）如何回流收敛 | L3 返工路由 → L3 S6+ 熔断机制 → 设计层目录变更说明 |
+| 停顿与恢复 | 人工闸口、Plan/Apply 离线拍板、escalation/hole 治理与副作用幂等如何区分 | L3 停顿恢复 → L4 Escalation → L4 Runtime 副作用分级 |
+| 治理 | 工作流如何被观测、评估、约束成本和守住安全边界 | L4 Governance → Run Summary → 成本分级 → 确定性门禁覆盖 |
 
 ### 4. L4 按机制依赖梳理
 
@@ -106,6 +140,6 @@ L4 不能只列接口和禁止事项，也不能在多个文档中重复发明�
 
 ## 实现边界
 
-本仓库作为多专精工作流的汇总框架，采用 ZCode 动态工作流承载 S0–S5 设计态，并以平台无关的 **Issue + PR/MR + CI/CD** 驱动 S6–S11 执行态（具体平台操作由领取任务的 Agent 自行调用 `gh` / `glab` / API 或加载对应平台操作 Skill 完成）。当前仓库仍保留历史 Go/Claude 实现，各专精工作流正按总纲逐步独立重构落地（目前已完成 [agentic-admin-spec](../agentic-admin-spec/README.md) 与 [agentic-ui-system](../agentic-ui-system/README.md) 蓝图）；不能因本层文档存在而推断全部工作流已适配完成。
+本仓库作为多专精工作流的汇总框架，设计层由独立专精的 ZCode 工作流承载，执行层以平台无关的 **Issue + PR/MR + CI/CD** 驱动（具体平台操作由执行 Agent 调用 `gh` / `glab` / API 或对应平台 Skill 完成）。当前仓库仍保留历史 Go/Claude 实现，各专精工作流正按总纲逐步独立落地：目前已完成 [agentic-ui-system](../agentic-ui-system/README.md)、[agentic-admin-spec](../agentic-admin-spec/README.md) 与 [agentic-delivery-planner](../agentic-delivery-planner/README.md)（已冻结至 `v0.4.0`），S6+ 执行层与测试治理 Skill 正在按 [L3-wf-issue-execution.md](l3-workflows/L3-wf-issue-execution.md) 推进；不能因蓝图存在而推断全部实现已验收完成。
 
 所有专精工作流通过项目根目录的 `ASSETS.md` 交接。这份文件一开始是空的三列表。每个工作流的最后一步调用 `tools/asset_board.py register`，把本次目录登记上去；漏登记则工作流未完成，下游找不到该产出。Issue 清单留在交付计划自己的目录里，由它桥接至目标平台的 Issue 与 CI/CD 流水线。单次执行状态由 ZCode journal 管理，不可重复副作用必须幂等化。真实 ZCode 与目标托管平台验收必须单独记录，不能用文档、单元测试或静态检查替代。
