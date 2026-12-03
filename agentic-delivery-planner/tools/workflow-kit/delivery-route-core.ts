@@ -48,8 +48,9 @@ export function buildGateArgs(
   gate: string,
   projectRoot: string,
   extra?: {
-    mode?: string;
     subsystems?: string;
+    enrich?: boolean;
+    requirePublished?: boolean;
     outPath?: string;
   },
 ): string[] {
@@ -60,11 +61,14 @@ export function buildGateArgs(
     "--project-root",
     projectRoot,
   ];
-  if (extra?.mode) {
-    cmdArgs.push("--mode", extra.mode);
-  }
   if (extra?.subsystems) {
     cmdArgs.push("--subsystems", extra.subsystems);
+  }
+  if (extra?.enrich) {
+    cmdArgs.push("--enrich");
+  }
+  if (extra?.requirePublished) {
+    cmdArgs.push("--require-published");
   }
   if (extra?.outPath) {
     cmdArgs.push("--out", extra.outPath);

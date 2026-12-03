@@ -1,16 +1,22 @@
 #!/usr/bin/env python3
-"""Deterministic gate validator & DAG scheduler for agentic-delivery-planner.
+"""Zero-dependency deterministic gate validator, execution-profile deriver & DAG scheduler
+for agentic-delivery-planner.
 
-Gates:
-  - Gate 0: ASSETS.md is a three-column table; each registered directory exists; a named subsystem matches an asset id
-  - Gate 1: issues-plan.json structure, DAG cycle detection, ready_frontier & critical_path,
-            physical docs_anchors check (file + markdown heading/anchor), Steel Thread rule,
-            SPIDR size cap (L/XL requires split_waiver_reason), Risk-Difficulty consistency
+Gates & Enrichment:
+  - Gate 0: Project root ASSETS.md exists, valid 3-column table, all registered paths exist
+  - Derive (--enrich): Deterministically computes difficulty_tier (T1-T4), required_blocks,
+            human_gates, and computed_schedule (topo_order, ready_frontier, critical_path)
+            directly from slice_type / estimated_scope / risk_tags / optional upward tier_override
+  - Gate 1: issues-plan.json structure, DAG cycle detection, physical docs_anchors check,
+            Steel Thread rule, SPIDR size cap (L/XL requires split_waiver_reason),
+            no downward tier_override, illegal difficulty_tier / unknown required_blocks blocked
+            (enforced with and without --enrich)
   - Gate 2: Concurrent write_paths prefix conflict detection within same milestone & wildcard ban
-  - Gate 3: this run's plan directory has a row on ASSETS.md; plan_and_publish requires external_issue_ref
+  - Gate 3: delivery-plan is registered on ASSETS.md & (if --require-published) unique external_issue_ref
 
 Usage:
-    python3 scripts/validate_delivery_plan.py --gate all --project-root /path/to/repo --mode plan_only
+    python3 scripts/validate_delivery_plan.py --gate 1 --project-root <dir> --enrich
+    python3 scripts/validate_delivery_plan.py --gate all --project-root <dir> [--require-published]
 """
 
 from __future__ import annotations
@@ -23,19 +29,16 @@ from collections import defaultdict, deque
 from pathlib import Path
 from typing import Any
 
-_REPO_ROOT = Path(__file__).resolve().parents[2]
-if str(_REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(_REPO_ROOT))
+REPO_ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO_ROOT / "tools"))
+import asset_board  # noqa: E402
 
-from tools.asset_board import (  # noqa: E402
-    AssetRow,
-    load_asset_board,
-    normalize_rel_path,
-    upsert_asset,
-)
+TOOLKIT_ROOT = Path(__file__).resolve().parents[1]
+ISSUES_PLAN_SCHEMA_PATH = TOOLKIT_ROOT / "schemas" / "issues-plan.schema.json"
 
-
-VALID_SLICE_TYPES = {
+# Explicit baseline sets: used when the Schema file cannot be read.
+# The Schema is the single source of truth and always takes precedence.
+FALLBACK_SLICE_TYPES = {
     "shared_infra",
     "contract_stub",
     "steel_thread",
@@ -43,10 +46,9 @@ VALID_SLICE_TYPES = {
     "spike",
     "verification",
 }
-VALID_TIERS = {"T1", "T2", "T3", "T4"}
-VALID_SCOPES = {"S", "M", "L", "XL"}
-VALID_VERIFY_TYPES = {"unit", "contract", "e2e", "ci_fitness"}
-VALID_RISK_TAGS = {
+FALLBACK_SCOPES = {"S", "M", "L", "XL"}
+FALLBACK_VERIFY_TYPES = {"unit", "contract", "e2e", "ci_fitness"}
+FALLBACK_RISK_TAGS = {
     "security_auth",
     "payment_money",
     "data_migration",
@@ -56,7 +58,8 @@ VALID_RISK_TAGS = {
     "ui_e2e",
     "breaking_api",
 }
-VALID_BLOCKS = {
+FALLBACK_TIERS = {"T1", "T2", "T3", "T4"}
+FALLBACK_REQUIRED_BLOCKS = {
     "worktree_build",
     "fast_check",
     "strong_check",
@@ -69,9 +72,84 @@ VALID_BLOCKS = {
     "human_release_gate",
 }
 
+
+def _schema_enum(*path: str) -> set[str] | None:
+    """Read an enum constant straight out of issues-plan.schema.json.
+
+    Returns None when the Schema is unreadable or the node has no enum, so the
+    caller can fall back to the explicit baseline set.
+    """
+    try:
+        data = json.loads(ISSUES_PLAN_SCHEMA_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    node: Any = data
+    for key in path:
+        if not isinstance(node, dict) or key not in node:
+            return None
+        node = node[key]
+    if isinstance(node, dict) and isinstance(node.get("enum"), list):
+        values = {str(v) for v in node["enum"] if v is not None}
+        return values or None
+    return None
+
+
+def _enum_or_fallback(path: tuple[str, ...], fallback: set[str]) -> set[str]:
+    values = _schema_enum(*path)
+    return values if values else set(fallback)
+
+
+_ISSUE_PROPS = ("properties", "issues", "items", "properties")
+
+VALID_SLICE_TYPES = _enum_or_fallback(_ISSUE_PROPS + ("slice_type", "enum"), FALLBACK_SLICE_TYPES)
+TIER_RANK = {"T1": 1, "T2": 2, "T3": 3, "T4": 4}
+VALID_TIERS = _enum_or_fallback(_ISSUE_PROPS + ("difficulty_tier", "enum"), FALLBACK_TIERS) | set(
+    TIER_RANK.keys()
+)
+VALID_SCOPES = _enum_or_fallback(_ISSUE_PROPS + ("estimated_scope", "enum"), FALLBACK_SCOPES)
+VALID_VERIFY_TYPES = _enum_or_fallback(
+    _ISSUE_PROPS + ("acceptance_criteria", "items", "properties", "verify_type", "enum"),
+    FALLBACK_VERIFY_TYPES,
+)
+VALID_RISK_TAGS = _enum_or_fallback(
+    _ISSUE_PROPS + ("risk_tags", "items", "enum"),
+    FALLBACK_RISK_TAGS,
+)
+
 T4_RISK_TAGS = {"security_auth", "payment_money", "data_migration", "breaking_api"}
 T3_MIN_RISK_TAGS = {"concurrency", "state_machine", "cross_subsystem"}
 FORBIDDEN_WILDCARD_PATHS = {".", "./", "*", "./*", "**", "/**", "/"}
+DB_ONLY_TOP_PREFIXES = {"migrations", "db", "sql", "schema"}
+
+TIER_DEFAULT_BLOCKS = {
+    "T1": ["worktree_build", "fast_check", "pr_ci_gate"],
+    "T2": ["worktree_build", "fast_check", "independent_review", "pr_ci_gate"],
+    "T3": [
+        "worktree_build",
+        "strong_check",
+        "independent_review",
+        "confirmer_triage",
+        "readonly_investigate",
+        "pr_ci_gate",
+    ],
+    "T4": [
+        "worktree_build",
+        "strong_check",
+        "independent_review",
+        "confirmer_triage",
+        "readonly_investigate",
+        "security_migration_audit",
+        "pr_ci_gate",
+        "human_release_gate",
+    ],
+}
+
+# Legal execution building blocks: Schema constants first, unioned with the
+# vocabulary the deriver itself can emit so the two never contradict.
+VALID_REQUIRED_BLOCKS = _enum_or_fallback(
+    _ISSUE_PROPS + ("required_blocks", "items", "enum"),
+    FALLBACK_REQUIRED_BLOCKS,
+) | {block for blocks in TIER_DEFAULT_BLOCKS.values() for block in blocks} | {"fast_check"}
 
 
 def _load_json(path: Path) -> tuple[Any | None, str | None]:
@@ -84,7 +162,6 @@ def _load_json(path: Path) -> tuple[Any | None, str | None]:
 
 
 def _slugify_heading(text: str) -> str:
-    """GitHub/Markdown-compatible heading slug preserving CJK characters."""
     s = text.strip().lower()
     s = re.sub(r"`([^`]*)`", r"\1", s)
     s = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", s)
@@ -99,7 +176,6 @@ def _extract_markdown_anchors(md_text: str) -> set[str]:
         m = re.match(r"^\s{0,3}#{1,6}\s+(.+?)\s*$", line)
         if m:
             raw_heading = m.group(1)
-            # Support explicit {#custom-id}
             explicit = re.search(r"\{#([a-zA-Z0-9_-]+)\}\s*$", raw_heading)
             if explicit:
                 anchors.add(explicit.group(1).lower())
@@ -129,8 +205,65 @@ def _paths_overlap(p1: str, p2: str) -> bool:
     return n1.startswith(n2 + "/") or n2.startswith(n1 + "/")
 
 
+def derive_execution_profile(item: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    """Deterministically derive difficulty_tier, required_blocks, and human_gates from declared facts."""
+    errors: list[str] = []
+    key = str(item.get("plan_key", "?"))
+    slice_type = str(item.get("slice_type", ""))
+    scope = str(item.get("estimated_scope", "M"))
+    risk_tags = set(item.get("risk_tags") or [])
+
+    # 1. Compute base tier from objective rules
+    if risk_tags & T4_RISK_TAGS:
+        base_tier = "T4"
+    elif slice_type in {"steel_thread", "verification"} or (risk_tags & T3_MIN_RISK_TAGS):
+        base_tier = "T3"
+    elif slice_type == "spike":
+        base_tier = "T1"
+    elif scope == "S" and not risk_tags and item.get("change_class") == "A":
+        base_tier = "T1"
+    else:
+        base_tier = "T2"
+
+    # 2. Apply optional upward-only tier_override
+    override = item.get("tier_override")
+    final_tier = base_tier
+    if override is not None and str(override).strip():
+        ov = str(override).strip()
+        if ov not in VALID_TIERS:
+            errors.append(f"[Gate 1] {key} 的 tier_override 非法: {ov}")
+        elif TIER_RANK[ov] < TIER_RANK[base_tier]:
+            errors.append(
+                f"[Gate 1] {key} 试图用 tier_override={ov} 低于规则推导最低档位 {base_tier}（只允许向上提级）"
+            )
+        else:
+            final_tier = ov
+
+    # 3. Compute required_blocks
+    if slice_type == "spike":
+        blocks = ["fast_check", "independent_review"] if final_tier != "T1" else ["fast_check"]
+    else:
+        blocks = list(TIER_DEFAULT_BLOCKS[final_tier])
+
+    if "ui_e2e" in risk_tags and "e2e_browser_verify" not in blocks:
+        insert_at = blocks.index("pr_ci_gate") if "pr_ci_gate" in blocks else len(blocks)
+        blocks.insert(insert_at, "e2e_browser_verify")
+
+    # 4. Compute human_gates
+    human_gates: list[str] = []
+    if final_tier == "T4":
+        human_gates.append("human_release_approval")
+    if "data_migration" in risk_tags:
+        human_gates.append("migration_rollback_signoff")
+
+    return {
+        "difficulty_tier": final_tier,
+        "required_blocks": blocks,
+        "human_gates": human_gates,
+    }, errors
+
+
 def compute_dag_schedule(issues: list[dict[str, Any]]) -> tuple[list[str], list[str], list[str], list[str]]:
-    """Return (topo_order, ready_frontier, critical_path, errors)."""
     errors: list[str] = []
     by_key: dict[str, dict[str, Any]] = {}
     for item in issues:
@@ -175,10 +308,8 @@ def compute_dag_schedule(issues: list[dict[str, Any]]) -> tuple[list[str], list[
         errors.append(f"[Gate 1] depends_on 存在循环依赖，涉及节点: {cycled}")
         return [], [], [], errors
 
-    # Compute critical path (longest path in DAG)
     dist: dict[str, int] = {k: 1 for k in topo_order}
     parent: dict[str, str | None] = {k: None for k in topo_order}
-
     for u in topo_order:
         for v in sorted(adj[u]):
             cand = dist[u] + 1
@@ -196,36 +327,34 @@ def compute_dag_schedule(issues: list[dict[str, Any]]) -> tuple[list[str], list[
     return topo_order, ready_frontier, critical_path, []
 
 
-def _row_matches_subsystem(row: AssetRow, subsystem_id: str) -> bool:
-    return row.name == subsystem_id
-
-
 def validate_gate_0(project_root: Path, subsystems_filter: list[str] | None = None) -> list[str]:
-    errors: list[str] = []
-    rows, parse_errors = load_asset_board(project_root)
-    if parse_errors:
-        return [f"[Gate 0] {item}" for item in parse_errors]
+    rows, errors = asset_board.load_asset_board(project_root)
+    if errors:
+        return [f"[Gate 0] {e}" for e in errors]
     if not rows:
-        return ["[Gate 0] ASSETS.md 还是空表，这次运行没有可读取的资产"]
+        return ["[Gate 0] ASSETS.md 为空表，尚未登记任何上游资产目录"]
 
+    registered_names = {r.name for r in rows}
     for row in rows:
-        location = project_root / row.path
-        if not location.is_dir():
-            errors.append(f"[Gate 0] 资产「{row.name}」的目录不存在: {row.path}/")
+        if not (project_root / row.path).exists():
+            errors.append(f"[Gate 0] ASSETS.md 登记的资产 '{row.name}' 路径不存在: {row.path}")
 
     if subsystems_filter:
-        for subsystem_id in subsystems_filter:
-            if not any(_row_matches_subsystem(row, subsystem_id) for row in rows):
-                errors.append(f"[Gate 0] 资产看板未登记子系统 {subsystem_id}")
+        missing = sorted(set(subsystems_filter) - registered_names)
+        if missing:
+            errors.append(f"[Gate 0] 指定的资产未在 ASSETS.md 中登记: {missing}")
 
     return errors
 
 
-def validate_gate_1(project_root: Path, out_schedule: Path | None = None) -> tuple[list[str], dict[str, Any]]:
+def validate_gate_1(
+    project_root: Path,
+    enrich: bool = False,
+    out_schedule: Path | None = None,
+) -> tuple[list[str], dict[str, Any]]:
     errors: list[str] = []
     schedule_info: dict[str, Any] = {"topo_order": [], "ready_frontier": [], "critical_path": []}
 
-    # If consistency report exists, ensure not BLOCKED
     report_path = project_root / "docs" / "03-delivery-plan" / "consistency-report.json"
     if report_path.is_file():
         rep, err = _load_json(report_path)
@@ -265,10 +394,6 @@ def validate_gate_1(project_root: Path, out_schedule: Path | None = None) -> tup
         if slice_type not in VALID_SLICE_TYPES:
             errors.append(f"[Gate 1] {key} slice_type 非法: {slice_type}")
 
-        tier = item.get("difficulty_tier")
-        if tier not in VALID_TIERS:
-            errors.append(f"[Gate 1] {key} difficulty_tier 非法: {tier}")
-
         scope = item.get("estimated_scope")
         if scope not in VALID_SCOPES:
             errors.append(f"[Gate 1] {key} estimated_scope 非法: {scope}")
@@ -280,32 +405,48 @@ def validate_gate_1(project_root: Path, out_schedule: Path | None = None) -> tup
         if unknown_risks:
             errors.append(f"[Gate 1] {key} 包含未知 risk_tags: {sorted(unknown_risks)}")
 
-        required_blocks = set(item.get("required_blocks") or [])
-        unknown_blocks = required_blocks - VALID_BLOCKS
-        if unknown_blocks:
-            errors.append(f"[Gate 1] {key} 包含未知 required_blocks: {sorted(unknown_blocks)}")
+        # Deterministically derive execution profile
+        derived, derive_errs = derive_execution_profile(item)
+        errors.extend(derive_errs)
 
-        # Risk-Difficulty consistency rules (03 §6)
-        if risk_tags & T4_RISK_TAGS:
-            if tier != "T4":
-                errors.append(f"[Gate 1] {key} 含高危风险标签 {sorted(risk_tags & T4_RISK_TAGS)}，difficulty_tier 必须为 T4（当前为 {tier}）")
-            for must_block in ("security_migration_audit", "human_release_gate"):
-                if must_block not in required_blocks:
-                    errors.append(f"[Gate 1] {key} 为 T4 高危任务，required_blocks 必须包含 '{must_block}'")
+        # Declared execution profile must stay inside the Schema constants, otherwise a
+        # hand-written typo (e.g. "T5" / "fast-check") silently passes the gate.
+        declared_tier = item.get("difficulty_tier")
+        if declared_tier is not None and str(declared_tier).strip():
+            if str(declared_tier).strip() not in VALID_TIERS:
+                errors.append(
+                    f"[Gate 1] {key} 的 difficulty_tier 非法: {declared_tier}"
+                    f"（合法值: {sorted(VALID_TIERS)}）"
+                )
+        declared_blocks = item.get("required_blocks")
+        if isinstance(declared_blocks, list):
+            unknown_blocks = sorted(
+                {str(b).strip() for b in declared_blocks if str(b).strip()} - VALID_REQUIRED_BLOCKS
+            )
+            if unknown_blocks:
+                errors.append(
+                    f"[Gate 1] {key} 的 required_blocks 包含未知积木: {unknown_blocks}"
+                    f"（合法积木: {sorted(VALID_REQUIRED_BLOCKS)}）"
+                )
 
-        if slice_type == "steel_thread" or (risk_tags & T3_MIN_RISK_TAGS):
-            if tier not in {"T3", "T4"}:
-                errors.append(f"[Gate 1] {key} 为核心/高复杂度切片，difficulty_tier 不得低于 T3（当前为 {tier}）")
+        if enrich:
+            item["difficulty_tier"] = derived["difficulty_tier"]
+            item["required_blocks"] = derived["required_blocks"]
+            item["human_gates"] = derived["human_gates"]
+        else:
+            # If already populated, verify it doesn't undercut derived minimums
+            existing_tier = item.get("difficulty_tier")
+            if existing_tier and existing_tier in VALID_TIERS:
+                if TIER_RANK[existing_tier] < TIER_RANK[derived["difficulty_tier"]]:
+                    errors.append(
+                        f"[Gate 1] {key} 的 difficulty_tier={existing_tier} 低于规则最低要求 {derived['difficulty_tier']}"
+                    )
+            existing_blocks = set(item.get("required_blocks") or [])
+            if existing_blocks:
+                missing_blocks = sorted(set(derived["required_blocks"]) - existing_blocks)
+                if missing_blocks:
+                    errors.append(f"[Gate 1] {key} 的 required_blocks 缺少必选积木: {missing_blocks}")
 
-        if "ui_e2e" in risk_tags and "e2e_browser_verify" not in required_blocks:
-            errors.append(f"[Gate 1] {key} 含 ui_e2e 风险标签，required_blocks 必须包含 'e2e_browser_verify'")
-
-        if slice_type != "spike":
-            for base_block in ("worktree_build", "pr_ci_gate"):
-                if base_block not in required_blocks:
-                    errors.append(f"[Gate 1] {key} 的 required_blocks 缺少基础积木 '{base_block}'")
-
-        # Steel thread tracking per subsystem
         sub_id = str(item.get("subsystem_id", "")).strip()
         change_class = item.get("change_class")
         if sub_id and change_class in {"B", "C"} and slice_type not in {"shared_infra", "spike"}:
@@ -313,31 +454,56 @@ def validate_gate_1(project_root: Path, out_schedule: Path | None = None) -> tup
         if sub_id and slice_type == "steel_thread":
             subsystems_with_steel_thread.add(sub_id)
 
-        # Acceptance criteria & verification commands
         acs = item.get("acceptance_criteria")
         if not isinstance(acs, list) or not acs:
             errors.append(f"[Gate 1] {key} 缺少 acceptance_criteria")
         else:
-            for ac in acs:
+            for ac_idx, ac in enumerate(acs, start=1):
                 if not isinstance(ac, dict) or ac.get("verify_type") not in VALID_VERIFY_TYPES:
-                    errors.append(f"[Gate 1] {key} 的 acceptance_criteria 必须包含合法 verify_type ({sorted(VALID_VERIFY_TYPES)})")
+                    errors.append(
+                        f"[Gate 1] {key} 的 acceptance_criteria 必须包含合法 verify_type ({sorted(VALID_VERIFY_TYPES)})"
+                    )
                     break
+                ac_id = str(ac.get("id") or f"AC-{ac_idx}").strip()
+                cmd = str(ac.get("command") or "").strip()
+                if not cmd:
+                    errors.append(f"[Gate 1] {key} 的 {ac_id} 缺少 1:1 绑定的可机验 command")
+                elif ac.get("verify_type") == "e2e":
+                    cmd_lower = cmd.lower()
+                    if cmd_lower.startswith("go test") and "e2e" not in cmd_lower:
+                        errors.append(
+                            f"[Gate 1] {key} 的 {ac_id} 声明 verify_type=e2e，禁止用普通 go test 冒充端到端验证: {cmd}"
+                        )
 
-        vcmds = item.get("verification_commands")
-        if not isinstance(vcmds, list) or not any(str(c).strip() for c in vcmds):
-            errors.append(f"[Gate 1] {key} 缺少可执行的 verification_commands")
+        # Anti-fake steel_thread & hidden-bloat defenses
+        wpaths = item.get("write_paths") or []
+        top_dirs = {
+            _normalize_path(str(wp)).split("/", 1)[0].lower()
+            for wp in wpaths
+            if _normalize_path(str(wp))
+        }
+        if slice_type == "steel_thread" and top_dirs and top_dirs.issubset(DB_ONLY_TOP_PREFIXES):
+            errors.append(
+                f"[Gate 1] {key} 声明为 steel_thread，但 write_paths 仅覆盖数据库迁移目录 {sorted(top_dirs)}（疑似纯建表伪装曳光弹）"
+            )
+        has_waiver = bool(str(item.get("split_waiver_reason") or "").strip())
+        if scope in {"S", "M"} and not has_waiver:
+            if isinstance(acs, list) and len(acs) > 5:
+                errors.append(
+                    f"[Gate 1] {key} 声明规模为 {scope}，但 acceptance_criteria 有 {len(acs)} 条（超过 5 条上限），请按 SPIDR 拆分或填写 split_waiver_reason"
+                )
+            if len(top_dirs) >= 3:
+                errors.append(
+                    f"[Gate 1] {key} 声明规模为 {scope}，但 write_paths 横跨 {len(top_dirs)} 个顶层目录 {sorted(top_dirs)}（疑似隐性臃肿），请按 SPIDR 拆分或填写 split_waiver_reason"
+                )
 
-        # Physical docs_anchors verification
         anchors = item.get("docs_anchors")
         if not isinstance(anchors, list) or not anchors:
             errors.append(f"[Gate 1] {key} 缺少 docs_anchors")
         else:
             for raw_anchor in anchors:
                 anchor_str = str(raw_anchor).strip()
-                if "#" in anchor_str:
-                    file_part, frag = anchor_str.split("#", 1)
-                else:
-                    file_part, frag = anchor_str, ""
+                file_part, frag = anchor_str.split("#", 1) if "#" in anchor_str else (anchor_str, "")
                 target_file = project_root / file_part
                 if not target_file.is_file():
                     errors.append(f"[Gate 1] {key} 的 docs_anchor 文件不存在: {file_part}")
@@ -348,12 +514,10 @@ def validate_gate_1(project_root: Path, out_schedule: Path | None = None) -> tup
                     if frag.strip().lower() not in anchor_cache[target_file]:
                         errors.append(f"[Gate 1] {key} 的 docs_anchor 标题锚点不存在: {anchor_str}")
 
-    # Enforce Steel Thread for every B/C subsystem
     missing_st = sorted(subsystems_with_non_trivial - subsystems_with_steel_thread)
     if missing_st:
         errors.append(f"[Gate 1] 以下子系统缺少 steel_thread（曳光弹垂直主线）切片: {missing_st}")
 
-    # DAG schedule
     topo_order, ready_frontier, critical_path, dag_errors = compute_dag_schedule(issues)
     errors.extend(dag_errors)
     schedule_info = {
@@ -362,9 +526,13 @@ def validate_gate_1(project_root: Path, out_schedule: Path | None = None) -> tup
         "critical_path": critical_path,
     }
 
-    if out_schedule and not errors:
-        out_schedule.parent.mkdir(parents=True, exist_ok=True)
-        out_schedule.write_text(json.dumps(schedule_info, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    if not errors:
+        if enrich:
+            plan["computed_schedule"] = schedule_info
+            plan_path.write_text(json.dumps(plan, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        if out_schedule:
+            out_schedule.parent.mkdir(parents=True, exist_ok=True)
+            out_schedule.write_text(json.dumps(schedule_info, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
     return errors, schedule_info
 
@@ -379,7 +547,6 @@ def validate_gate_2(project_root: Path) -> list[str]:
     issues = plan.get("issues") or []
     by_key = {item["plan_key"]: item for item in issues if isinstance(item, dict) and item.get("plan_key")}
 
-    # Wildcard check
     for key, item in by_key.items():
         wpaths = item.get("write_paths")
         if not isinstance(wpaths, list) or not wpaths:
@@ -390,7 +557,6 @@ def validate_gate_2(project_root: Path) -> list[str]:
             if s in FORBIDDEN_WILDCARD_PATHS or "*" in s:
                 errors.append(f"[Gate 2] {key} 的 write_paths 包含禁止的通配符路径: '{s}'")
 
-    # Compute transitive ancestors for every node
     ancestors: dict[str, set[str]] = {}
 
     def get_ancestors(node: str, visiting: set[str]) -> set[str]:
@@ -411,7 +577,6 @@ def validate_gate_2(project_root: Path) -> list[str]:
     for k in by_key:
         get_ancestors(k, set())
 
-    # Group by milestone and check concurrent pairs
     by_milestone: dict[str, list[str]] = defaultdict(list)
     for k, item in by_key.items():
         by_milestone[str(item.get("milestone_id", ""))].append(k)
@@ -422,7 +587,7 @@ def validate_gate_2(project_root: Path) -> list[str]:
             for j in range(i + 1, len(keys)):
                 a, b = keys[i], keys[j]
                 if a in ancestors[b] or b in ancestors[a]:
-                    continue  # Sequentially ordered, no concurrency conflict
+                    continue
                 for pa in by_key[a].get("write_paths", []):
                     for pb in by_key[b].get("write_paths", []):
                         if _paths_overlap(str(pa), str(pb)):
@@ -433,73 +598,49 @@ def validate_gate_2(project_root: Path) -> list[str]:
     return errors
 
 
-def validate_gate_3(project_root: Path, mode: str = "plan_only") -> list[str]:
-    errors: list[str] = []
-    rows, parse_errors = load_asset_board(project_root)
-    errors.extend(f"[Gate 3] {item}" for item in parse_errors)
+def validate_gate_3(project_root: Path, require_published: bool = False) -> list[str]:
+    rows, errors = asset_board.load_asset_board(project_root)
+    if errors:
+        return [f"[Gate 3] {e}" for e in errors]
+    if not asset_board.path_is_registered(rows, "docs/03-delivery-plan"):
+        errors.append("[Gate 3] 交付计划目录 docs/03-delivery-plan/ 尚未登记到 ASSETS.md")
 
-    delivery_path = "docs/03-delivery-plan"
-    if not any(row.path == delivery_path for row in rows):
-        errors.append(f"[Gate 3] ASSETS.md 没有一行指向本次计划目录 {delivery_path}/")
-
-    plan_path = project_root / delivery_path / "issues-plan.json"
-    roadmap_path = project_root / delivery_path / "roadmap.md"
-    if not plan_path.is_file():
-        errors.append(f"[Gate 3] 交付计划目录缺少 issues-plan.json: {plan_path}")
+    plan_path = project_root / "docs" / "03-delivery-plan" / "issues-plan.json"
+    roadmap_path = project_root / "docs" / "03-delivery-plan" / "roadmap.md"
     if not roadmap_path.is_file():
-        errors.append(f"[Gate 3] 交付计划目录缺少 roadmap.md: {roadmap_path}")
+        errors.append("[Gate 3] 缺少 docs/03-delivery-plan/roadmap.md")
 
-    if mode == "plan_and_publish":
-        plan, perr = _load_json(plan_path)
-        if perr or not isinstance(plan, dict):
-            errors.append(f"[Gate 3] 无法读取 issues-plan.json 校验提单映射: {perr}")
-        else:
-            seen_refs: dict[str, str] = {}
-            for item in plan.get("issues") or []:
-                key = item.get("plan_key", "?")
-                ref = str(item.get("external_issue_ref") or "").strip()
-                if not ref:
-                    errors.append(f"[Gate 3] plan_and_publish 模式下 Issue {key} 缺少回写的 external_issue_ref")
-                elif ref in seen_refs:
-                    errors.append(
-                        f"[Gate 3] 检测到重复的 external_issue_ref='{ref}'（同时映射给 {seen_refs[ref]} 与 {key}）"
-                    )
-                else:
-                    seen_refs[ref] = key
+    plan, perr = _load_json(plan_path)
+    if perr or not isinstance(plan, dict):
+        errors.append(f"[Gate 3] 无法读取 issues-plan.json: {perr}")
+        return errors
+
+    if require_published:
+        seen_refs: dict[str, str] = {}
+        for item in plan.get("issues") or []:
+            key = item.get("plan_key", "?")
+            ref = str(item.get("external_issue_ref") or "").strip()
+            if not ref:
+                errors.append(f"[Gate 3] --require-published 模式下 Issue {key} 缺少回写的 external_issue_ref")
+            elif ref in seen_refs:
+                errors.append(f"[Gate 3] 检测到重复的 external_issue_ref='{ref}'（同时映射给 {seen_refs[ref]} 与 {key}）")
+            else:
+                seen_refs[ref] = key
 
     return errors
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Deterministic Gate Validator (Gate 0~3) for agentic-delivery-planner.")
-    parser.add_argument("--gate", choices=["0", "1", "2", "3", "all"], help="要执行的门禁编号")
-    parser.add_argument("--project-root", required=True, help="目标项目根目录路径")
-    parser.add_argument("--mode", default="plan_only", choices=["plan_only", "plan_and_publish"], help="工作流运行模式")
-    parser.add_argument("--subsystems", default="", help="可选：逗号分隔的目标子系统 ID 列表")
-    parser.add_argument("--out", default="", help="可选：输出 ready_frontier 与 critical_path 的 JSON 路径")
-    parser.add_argument("--register", action="store_true", help="在资产看板上登记或更新一行")
-    parser.add_argument("--asset", default="", help="登记时的资产名称")
-    parser.add_argument("--summary", default="", help="登记时的「是什么」")
-    parser.add_argument("--path", default="", help="登记时的相对目录")
+    parser = argparse.ArgumentParser(description="Deterministic Gate Validator & Execution Profile Deriver (Gate 0~3).")
+    parser.add_argument("--gate", required=True, choices=["0", "1", "2", "3", "all"])
+    parser.add_argument("--project-root", required=True)
+    parser.add_argument("--subsystems", default="")
+    parser.add_argument("--enrich", action="store_true", help="自动派生 difficulty_tier / required_blocks / computed_schedule 并写回 issues-plan.json")
+    parser.add_argument("--require-published", action="store_true", help="Gate 3 强制检查全部 Issue 已回写唯一 external_issue_ref")
+    parser.add_argument("--out", default="")
     args = parser.parse_args()
 
     project_root = Path(args.project_root).resolve()
-    if args.register:
-        if not args.asset.strip() or not args.summary.strip() or not args.path.strip():
-            print("登记资产需要同时提供 --asset、--summary 和 --path")
-            return 1
-        try:
-            upsert_asset(project_root, args.asset, args.summary, args.path)
-        except ValueError as exc:
-            print(f"登记失败: {exc}")
-            return 1
-        print(f"REGISTERED {args.asset.strip()} -> {normalize_rel_path(args.path)}/")
-        if not args.gate:
-            return 0
-
-    if not args.gate:
-        print("需要 --gate，或使用 --register 登记资产")
-        return 1
     subsystems_filter = [s.strip() for s in args.subsystems.split(",") if s.strip()] or None
     out_schedule = Path(args.out) if args.out else None
 
@@ -509,12 +650,12 @@ def main() -> int:
     if args.gate in ("0", "all"):
         errors.extend(validate_gate_0(project_root, subsystems_filter))
     if args.gate in ("1", "all"):
-        g1_errors, schedule_info = validate_gate_1(project_root, out_schedule=out_schedule)
+        g1_errors, schedule_info = validate_gate_1(project_root, enrich=args.enrich, out_schedule=out_schedule)
         errors.extend(g1_errors)
     if args.gate in ("2", "all"):
         errors.extend(validate_gate_2(project_root))
     if args.gate in ("3", "all"):
-        errors.extend(validate_gate_3(project_root, mode=args.mode))
+        errors.extend(validate_gate_3(project_root, require_published=args.require_published))
 
     if errors:
         print(f"GATE {args.gate} FAILED ({len(errors)} issues):")
@@ -522,7 +663,7 @@ def main() -> int:
             print(f"  - {e}")
         return 1
 
-    print(f"GATE {args.gate} PASSED (mode={args.mode})")
+    print(f"GATE {args.gate} PASSED (enrich={args.enrich}, require_published={args.require_published})")
     if schedule_info.get("ready_frontier"):
         print(f"  ready_frontier: {schedule_info['ready_frontier']}")
         print(f"  critical_path:  {schedule_info['critical_path']}")

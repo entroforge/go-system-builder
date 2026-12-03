@@ -99,17 +99,20 @@
     {
       "id": "AC-1",
       "description": "非草稿/已下架状态调用上架返回明确业务错误码",
-      "verify_type": "unit"
+      "verify_type": "unit",
+      "command": "go test -run TestPublishInvalidState ./internal/catalog/command/..."
     },
     {
       "id": "AC-2",
       "description": "并发更新携带过期 version 时返回 HTTP 409 Conflict",
-      "verify_type": "contract"
+      "verify_type": "contract",
+      "command": "go test -race -run TestPublishVersionConflict ./internal/catalog/api/..."
     },
     {
       "id": "AC-3",
       "description": "跨包依赖检查无循环引用且不直接读写其他子系统表",
-      "verify_type": "ci_fitness"
+      "verify_type": "ci_fitness",
+      "command": "go test ./internal/archfitness/..."
     }
   ],
   "verification_commands": [
@@ -119,36 +122,57 @@
 }
 ```
 
+> 作者**只声明事实**：`difficulty_tier`、`required_blocks`、`human_gates` 与 `computed_schedule` 由 `validate_delivery_plan.py --enrich` 确定性派生，禁止手填（Gate 1 会拦截非法档位与拼错的积木名）。
+
 ### 2. 渲染到目标平台的 Issue 正文模板
 
-无论同步到 GitHub、GitLab 还是其他平台，统一采用结构化 Markdown 正文并在末尾嵌入幂等标记：
+无论同步到 GitHub、GitLab 还是其他平台，统一采用 **5 段精简正文 + 隐藏 `<!-- issue-envelope -->` 幂等信封**（完整规范见 `blueprint/03-Issue标准载荷与执行层动态拼装规范.md`）：
 
 ```markdown
-## 目标与切片边界
-- **切片类型**：`vertical_slice` ｜ **预估规模**：`M` ｜ **并发组**：`P1-catalog-commands`
-- **摘要**：实现商品上架、下架两条独立命令接口，校验前置状态与 version 乐观锁，冲突返回 409。
+## 1. 任务目标与切片边界
+- **子系统与里程碑**：`catalog` / `M1-L1a-core`
+- **一句话目标**：实现商品上架、下架两条独立命令接口，校验前置状态与 version 乐观锁，冲突返回 409。
+- **明确不做（Out of Scope）**：不实现批量上下架、不涉及价格审批流。
 
-## 权威设计锚点（单一事实源）
+## 2. 权威设计锚点（单一事实源，禁止猜测）
 - `docs/02-subsystems/catalog/SPEC.md#state-commands`
 - `docs/02-subsystems/catalog/01B-flow.json`
 
-## 允许修改范围（`write_paths`）
-- `internal/catalog/command/`
-- `internal/catalog/api/`
+## 3. 代码边界（`write_paths` 与禁止区）
+- **允许写入**：`internal/catalog/command/`、`internal/catalog/api/`
+- **禁止修改**：`docs/` 锁定设计正文与其他子系统目录
 
-## 依赖关系
+## 4. 依赖与关联
 - **前置阻塞（`depends_on`）**：`CAT-L1A-01`（如已建单附真实引用，如 `#12`）
 - **关联参考（`related_to`）**：`CAT-L1A-03`
 
-## 可机验验收标准
+## 5. 可机验验收标准与绑定验证命令
 - [ ] `[unit]` AC-1：非草稿/已下架状态调用上架返回明确业务错误码
+  - 验证命令：`go test -run TestPublishInvalidState ./internal/catalog/command/...`
 - [ ] `[contract]` AC-2：并发更新携带过期 version 时返回 HTTP 409 Conflict
+  - 验证命令：`go test -race -run TestPublishVersionConflict ./internal/catalog/api/...`
 - [ ] `[ci_fitness]` AC-3：跨包依赖检查无循环引用且不直接读写其他子系统表
+  - 验证命令：`go test ./internal/archfitness/...`
 
-## 验证命令
-```bash
-go test ./internal/catalog/command/... ./internal/catalog/api/...
-```
-
-<!-- plan_key: CAT-L1A-02 | plan_version: 1.0.0 -->
+<!-- issue-envelope
+{
+  "plan_key": "CAT-L1A-02",
+  "plan_version": "1.0.0",
+  "subsystem_id": "catalog",
+  "slice_type": "vertical_slice",
+  "difficulty_tier": "T3",
+  "estimated_scope": "M",
+  "risk_tags": ["concurrency", "state_machine"],
+  "required_blocks": [
+    "worktree_build",
+    "strong_check",
+    "independent_review",
+    "confirmer_triage",
+    "readonly_investigate",
+    "pr_ci_gate"
+  ],
+  "human_gates": [],
+  "write_paths": ["internal/catalog/command/", "internal/catalog/api/"]
+}
+-->
 ```

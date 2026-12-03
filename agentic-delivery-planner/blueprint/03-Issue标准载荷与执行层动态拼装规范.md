@@ -10,15 +10,13 @@
 
 ---
 
-## 二、 Issue 标准载荷结构（长什么样、有什么东西）
+## 二、 Issue 标准载荷结构（面向编码者极简正文 + 隐藏调度信封）
 
-一条合格的 Issue 正文必须严格包含 **7 个标准区块 + 1 个机器可读元数据尾块**，严禁大段复制 `docs/` 设计原文：
+一条合格的 Issue 正文面向人类与 S6 编码 Agent 保持极简，仅包含 **5 个可见区块 + 1 个隐藏的机器可读元数据尾块（`<!-- issue-envelope -->`）**，严禁大段复制 `docs/` 设计原文，也不在可见正文中堆砌调度层元数据（`difficulty_tier`、`required_blocks`、`human_gates`、`slice_type`、`risk_tags` 统一收口到隐藏信封中）：
 
 ```markdown
 ## 1. 任务目标与切片边界
-- **子系统与阶段**：`catalog` / `L1-a`
-- **切片类型**：`vertical_slice`（可选：`shared_infra` | `contract_stub` | `steel_thread` | `vertical_slice` | `spike` | `verification`）
-- **难度与风险档位**：`T3`（风险标签：`concurrency`、`state_machine`）
+- **子系统与里程碑**：`catalog` / `M1-L1a`
 - **一句话目标**：实现商品上架、下架两条独立命令接口，校验前置状态与 `version` 乐观锁，冲突返回 `409 Conflict`。
 - **明确不做（Out of Scope）**：不实现批量上下架、不涉及价格审批流。
 
@@ -29,25 +27,19 @@
 
 ## 3. 代码边界（`write_paths` 与禁止区）
 - **允许写入**：`internal/catalog/command/`、`internal/catalog/api/`
-- **禁止修改**：`docs/` 锁定设计正文、其他子系统目录（如 `internal/order/`）
+- **禁止修改**：`docs/` 锁定设计正文与其他子系统目录
 
 ## 4. 依赖与关联
 - **前置阻塞（`depends_on`）**：`#12`（`CAT-L1A-01`，须先合并）
 - **关联参考（`related_to`）**：`#14`（`CAT-L1A-03`）
 
-## 5. 可机验验收标准（Acceptance Criteria）
+## 5. 可机验验收标准与绑定验证命令
 - [ ] `[unit]` AC-1：非草稿/已下架状态调用上架返回明确业务错误码
+  - 验证命令：`go test -run TestPublishInvalidState ./internal/catalog/command/...`
 - [ ] `[contract]` AC-2：并发更新携带过期 `version` 时返回 HTTP 409 Conflict 且不修改数据
+  - 验证命令：`go test -race -run TestPublishVersionConflict ./internal/catalog/api/...`
 - [ ] `[ci_fitness]` AC-3：静态依赖检查无循环引用，不直接读写其他子系统表
-
-## 6. 必跑验证命令与环境提示
-```bash
-go test -race ./internal/catalog/command/... ./internal/catalog/api/...
-```
-
-## 7. 执行底线（供执行层调度 Agent 现场拼装）
-- **必选积木（不可删减）**：`worktree_build` → `strong_check` → `independent_review` → `readonly_investigate(on_fail)` → `pr_ci_gate`
-- **人工闸口**：无（常规 PR Review 合并即可）
+  - 验证命令：`go test ./internal/archfitness/...`
 
 <!-- issue-envelope
 {
@@ -76,9 +68,9 @@ go test -race ./internal/catalog/command/... ./internal/catalog/api/...
 | 区块 | 主要消费者 | 作用 |
 | --- | --- | --- |
 | **1–2 区块** | 人类审阅者 + 实现 Builder | 快速对齐目标、非目标与权威 `docs/` 原文入口 |
-| **3–4 区块** | 调度 Agent + 并发协调 | 判定能否立即领取（前置是否已关）、限制 Worktree 写边界防冲突 |
-| **5–6 区块** | Builder + Reviewer + CI | 明确“什么叫完成”以及必须跑绿的真实命令，杜绝口头自证 |
-| **7 区块 + `issue-envelope`** | **执行层调度 Agent** + 幂等提单器 | 驱动动态拼装 Workflow、锁死最低验证底线、提供 `plan_key` 幂等键 |
+| **3–4 区块** | 实现 Builder + 并发协调 | 判定前置是否已关、限制 Worktree 写边界防并发冲突 |
+| **5 区块** | Builder + Reviewer + CI | 每条 AC 1:1 绑定可执行验证命令，杜绝口头自证与脱钩 |
+| **隐藏 `issue-envelope`** | **执行层调度 Agent** + 幂等提单器 | 驱动动态拼装 Workflow、锁死最低验证底线、提供 `plan_key` 幂等键 |
 
 ---
 
@@ -97,7 +89,7 @@ go test -race ./internal/catalog/command/... ./internal/catalog/api/...
 
 ## 四、 执行层模块化积木库（Execution Building Blocks）
 
-将原本臃肿的单体 S6–S11 拆解为 **9 块职责单一、可自由拼装的执行积木**，每块积木都有清晰的输入、输出与独立性边界：
+将原本臃肿的单体 S6–S11 拆解为 **10 块职责单一、可自由拼装的执行积木**，每块积木都有清晰的输入、输出与独立性边界：
 
 | 积木 ID | 职责 | 执行载体 | 退出证据 |
 | --- | --- | --- | --- |
@@ -147,9 +139,10 @@ go test -race ./internal/catalog/command/... ./internal/catalog/api/...
 
 ## 六、 对 `agentic-delivery-planner` 门禁（Gate 1）的补充约束
 
-为防止规划阶段把高风险 Issue 错标成低难度，确定性校验脚本 `validate_delivery_plan.py`（Gate 1）增加以下规则：
-- 每条 Issue 必须显式声明 `difficulty_tier`（`T1`–`T4`）、`risk_tags` 与 `required_blocks`；
-- **风险-难度一致性硬拦截**：
-  - 含 `security_auth` / `payment_money` / `data_migration` / `breaking_api` 任一标签 → `difficulty_tier` 必须为 `T4`，且 `required_blocks` 必须包含 `security_migration_audit` 与 `human_release_gate`；
-  - `slice_type = steel_thread` 或含 `concurrency` / `state_machine` / `cross_subsystem` → `difficulty_tier` 不得低于 `T3`；
-  - 含 `ui_e2e` 标签 → `required_blocks` 必须包含 `e2e_browser_verify`。
+确定性校验与派生脚本 `validate_delivery_plan.py`（Gate 1）强制执行以下硬拦截：
+- **执行处方自动派生（只允许向上提级）**：`difficulty_tier`、`required_blocks` 与 `human_gates` 由脚本根据 `slice_type` / `estimated_scope` / `risk_tags` 确定性派生并写回；`tier_override` 禁止低于规则推导的最低档位（T4 风险标签强制 `T4` + `security_migration_audit` + `human_release_gate`；`steel_thread` / `concurrency` / `state_machine` / `cross_subsystem` 最低 `T3`；`ui_e2e` 必含 `e2e_browser_verify`）。
+- **声明值必须在 Schema 枚举内**：手填的 `difficulty_tier` 不是 `T1`–`T4`，或 `required_blocks` 出现拼错的积木名（如 `fast-check`），**一律直接拦截**——该校验基于 `schemas/issues-plan.schema.json` 的枚举常量，**不带 `--enrich` 也照样生效**（`--gate all` 同样拦截）。
+- **AC 与验证命令 1:1 强绑定**：每条 `acceptance_criteria` 必须自带非空 `command`；声明 `verify_type == "e2e"` 时禁止使用不含 `e2e` 标识的普通 `go test` 冒充端到端验证。
+- **反伪装曳光弹与防隐性臃肿拦截**：
+  - `slice_type == "steel_thread"` 若 `write_paths` 仅触及数据库迁移顶层目录（`migrations` / `db` / `sql` / `schema`），直接拦截（禁止纯建表伪装曳光弹）；
+  - `estimated_scope` 为 `S` / `M` 且未填写 `split_waiver_reason` 时，若 `acceptance_criteria` 超过 5 条或 `write_paths` 横跨 ≥ 3 个顶层目录，直接拦截并要求按 SPIDR 拆分。

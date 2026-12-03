@@ -1,30 +1,22 @@
 /* zcode-workflow
-description: S4-S5 跨子系统收口、Issue DAG 拆解与平台无关幂等提单工作流
-whenToUse: 当一个或多个子系统完成整体设计（ready_for_assembly）准备进入 S6 编码阶段，或推进下一个演进波次时运行。依次执行只读跨子系统一致性审计（C1-C8）→ Steel Thread 与 SPIDR Issue DAG 拆解 → Gate 1/2 确定性校验（环依赖、docs 锚点、粒度、风险难度一致、并发写冲突）与独立审查 → 人工拍板 → 平台无关按 plan_key 幂等提单并回写 external_issue_ref。
+description: S4-S5 交付规划工作流（Plan 阶段）：跨子系统只读审计、Steel Thread/SPIDR 拆单、自动派生 T1-T4 执行处方、独立审查与 Dry-Run 预览；确认后通过 publish_issues.py --apply 零 Token 幂等提单
+whenToUse: 当 ASSETS.md 上已登记一个或多个子系统设计目录，准备拆解可执行 Issue 树并进入 S6 编码阶段时运行。采用 Terraform 式 Plan/Apply 两段式：本工作流干净完成审计、拆单、自动派生执行处方与渲染预览（不挂起等待）；人工审阅满意后执行单行 --apply 命令幂等同步至 GitHub/GitLab。
 args:
   projectRoot:
     type: string
-    description: 目标项目根目录路径（包含 ASSETS.md 与 docs/）
+    description: 目标项目根目录路径（包含 ASSETS.md 与各资产目录）
     default: .
   subsystems:
     type: string
-    description: 可选：逗号分隔的纳入本次排期的子系统 ID 列表（留空则扫描全部 ready_for_assembly 子系统）
+    description: 可选：逗号分隔的纳入本次排期的资产标识（须已登记在 ASSETS.md，留空则扫描看板全部资产）
     default: ""
-  mode:
-    type: string
-    description: 运行模式：plan_only（仅审计与生成 issues-plan.json）或 plan_and_publish（经人工批准后幂等提单至目标平台）
-    default: plan_and_publish
   planVersion:
     type: string
     description: 本次交付计划 SemVer 版本号，如 "1.0.0"
     default: 1.0.0
-  platformSkillPath:
-    type: string
-    description: 可选：目标平台操作 Skill 路径（如 .zcode/skills/github-ops/SKILL.md 或 gitlab-ops）
-    default: ""
   maxReworkRounds:
     type: number
-    description: 拆单门禁与独立计划审查的最大自动返工轮数
+    description: 拆单门禁与独立审查的最大自动返工轮数
     default: 2
 */
 
@@ -82,8 +74,9 @@ function buildGateArgs(
   gate: string,
   projectRoot: string,
   extra?: {
-    mode?: string;
     subsystems?: string;
+    enrich?: boolean;
+    requirePublished?: boolean;
     outPath?: string;
   },
 ): string[] {
@@ -94,11 +87,14 @@ function buildGateArgs(
     "--project-root",
     projectRoot,
   ];
-  if (extra?.mode) {
-    cmdArgs.push("--mode", extra.mode);
-  }
   if (extra?.subsystems) {
     cmdArgs.push("--subsystems", extra.subsystems);
+  }
+  if (extra?.enrich) {
+    cmdArgs.push("--enrich");
+  }
+  if (extra?.requirePublished) {
+    cmdArgs.push("--require-published");
   }
   if (extra?.outPath) {
     cmdArgs.push("--out", extra.outPath);
@@ -123,29 +119,9 @@ interface PlanReviewVerdict {
   feedback: string;
 }
 
-interface HumanApprovalDecision {
-  /** 人工决策：approve（批准继续）、revise（按反馈调整拆单）或 abort（中止） */
-  decision: "approve" | "revise" | "abort";
-  /** 人工补充调整要求或说明 */
-  notes: string;
-}
-
-interface PublishSummary {
-  /** 实际识别到的目标平台（如 github / gitlab / gitea） */
-  platform: string;
-  /** 新建 Issue 数量 */
-  createdCount: number;
-  /** 幂等复用/更新 Issue 数量 */
-  updatedCount: number;
-  /** 失败或阻塞说明（全部成功则为空数组） */
-  errors: string[];
-}
-
 const projectRoot = String(args.projectRoot ?? ".").trim() || ".";
 const subsystems = String(args.subsystems ?? "").trim();
-const mode = String(args.mode ?? "plan_and_publish") === "plan_only" ? "plan_only" : "plan_and_publish";
 const planVersion = String(args.planVersion ?? "1.0.0").trim();
-const platformSkillPath = String(args.platformSkillPath ?? "").trim();
 const maxReworkRounds = Number(args.maxReworkRounds ?? 2);
 
 const planDir = `${projectRoot}/docs/03-delivery-plan`;
@@ -161,9 +137,9 @@ async function loadPersona(role: string): Promise<string> {
 }
 
 // ===========================================================================
-// Phase 0: Preflight & 输入盘点 (Gate 0)
+// Phase 0: Preflight & 资产看板盘点 (Gate 0)
 // ===========================================================================
-phase("Phase 0: Preflight & 输入盘点");
+phase("Phase 0: Preflight & 资产看板盘点");
 
 const gate0 = await world.run(
   "python3",
@@ -179,15 +155,15 @@ report({ phase: "Phase 0", status: "PASS", projectRoot, subsystems: subsystems |
 // ===========================================================================
 phase("Phase 1: 只读跨子系统一致性审计 (C1–C8)");
 
-const auditorPersona = await loadPersona("cross-subsystem-auditor");
+const auditorPersona = await loadPersona("delivery-auditor");
 const auditorAssignment = `跨子系统审计·v${planVersion}`;
 const auditor = agent(auditorAssignment, { system: auditorPersona });
 
 const auditVerdict = await auditor.ask<ConsistencyVerdict>(
   formatAssignment({
     id: `AUDIT-C1C8-${planVersion}`,
-    role: "cross-subsystem-auditor",
-    responsibility: `先读 ${assetBoardPath}，再只读打开其中登记的目录，对 ${projectRoot} 里纳入排期的子系统（${subsystems || "看板上的全部子系统规格"}）执行 C1–C8 跨子系统一致性审计，将报告写入 ${consistencyReportPath}（auditor_assignment="${auditorAssignment}"）。`,
+    role: "delivery-auditor",
+    responsibility: `执行职责 A：先读 ${assetBoardPath}，再只读打开其中登记的目录，对 ${projectRoot} 中纳入本次排期的子系统（${subsystems || "看板上的全部子系统规格"}）执行 C1–C8 跨子系统一致性审计，将报告写入 ${consistencyReportPath}（auditor_assignment="${auditorAssignment}"）。`,
     inputs: [
       "blueprint/00-总纲与跨子系统收口规范.md",
       "schemas/consistency-report.schema.json",
@@ -213,7 +189,7 @@ if (auditVerdict.overallStatus !== "PASS") {
   });
   return {
     status: "blocked",
-    reason: "跨子系统一致性审计存在 BLOCKER 冲突，已阻断拆单与提单",
+    reason: "跨子系统一致性审计存在 BLOCKER 冲突，已阻断拆单",
     blockers: auditVerdict.blockers,
     missingUiComponents: auditVerdict.missingUiComponents,
     consistencyReportPath,
@@ -221,17 +197,16 @@ if (auditVerdict.overallStatus !== "PASS") {
 }
 
 // ===========================================================================
-// Phase 2 & 3: 曳光弹波次拆解 + Gate 1/2 确定性校验 + 独立审查 + Phase 4 人工拍板
+// Phase 2: 曳光弹拆单 + 自动派生执行处方 + Gate 1/2 确定性校验
 // ===========================================================================
-phase("Phase 2 & 3: 曳光弹波次拆解、确定性门禁与独立审查");
+phase("Phase 2: 曳光弹拆单、处方派生与确定性门禁");
 
-const plannerPersona = await loadPersona("delivery-planner-architect");
-const reviewerPersona = await loadPersona("plan-reviewer");
+const plannerPersona = await loadPersona("delivery-planner");
 const planner = agent(`交付拆单·v${planVersion}`, { system: plannerPersona });
 
 let reviewerAssignment = "";
-let revisionHint = "";
-let approved = false;
+let reviewFeedback = "";
+let planApproved = false;
 
 for (let cycle = 1; cycle <= maxReworkRounds + 1; cycle++) {
   let gatePassed = false;
@@ -241,12 +216,13 @@ for (let cycle = 1; cycle <= maxReworkRounds + 1; cycle++) {
     await planner.ask(
       formatAssignment({
         id: `PLAN-c${cycle}-r${round}-${planVersion}`,
-        role: "delivery-planner-architect",
-        responsibility: `基于 ${consistencyReportPath} 与各子系统整体设计，产出 ${roadmapPath} 与 ${issuesPlanPath}（plan_version="${planVersion}"）。遵循 Steel Thread 曳光弹优先、SPIDR 拆单上限、风险-难度一致与并发写路径隔离。${revisionHint ? `\n本轮必须吸收的修改意见：${revisionHint}` : ""}${lastGateError ? `\n上一轮确定性门禁报错：\n${lastGateError}` : ""}`,
+        role: "delivery-planner",
+        responsibility: `基于 ${assetBoardPath}、${consistencyReportPath} 与各子系统整体设计，产出 ${roadmapPath} 与 ${issuesPlanPath}（plan_version="${planVersion}"）。只需准确声明业务切片与风险事实（slice_type、estimated_scope、risk_tags、depends_on、write_paths、docs_anchors、acceptance_criteria 及每条 1:1 绑定的 command），difficulty_tier 与 required_blocks 将由确定性脚本自动派生。${reviewFeedback ? `\n独立审查反馈：\n${reviewFeedback}` : ""}${lastGateError ? `\n上一轮确定性门禁报错：\n${lastGateError}` : ""}`,
         inputs: [
           "blueprint/01-Issue拆解与DAG编排规范.md",
           "blueprint/03-Issue标准载荷与执行层动态拼装规范.md",
           "schemas/issues-plan.schema.json",
+          assetBoardPath,
           consistencyReportPath,
         ],
         outputs: [roadmapPath, issuesPlanPath],
@@ -255,13 +231,13 @@ for (let cycle = 1; cycle <= maxReworkRounds + 1; cycle++) {
           "严禁大段复制 SPEC.md 正文，必须使用精确 docs_anchors",
           "严禁删除已有已发布条目的 plan_key 与 external_issue_ref",
         ],
-        doneWhen: ["issues-plan.json 同时通过 Gate 1 与 Gate 2"],
+        doneWhen: ["issues-plan.json 通过 Gate 1 (--enrich) 与 Gate 2"],
       }),
     );
 
     const g1 = await world.run(
       "python3",
-      buildGateArgs("1", projectRoot, { outPath: scheduleOutPath }),
+      buildGateArgs("1", projectRoot, { enrich: true, outPath: scheduleOutPath }),
     );
     const g2 = await world.run("python3", buildGateArgs("2", projectRoot));
 
@@ -271,21 +247,25 @@ for (let cycle = 1; cycle <= maxReworkRounds + 1; cycle++) {
       break;
     }
     lastGateError = `${g1.stdout}\n${g1.stderr}\n${g2.stdout}\n${g2.stderr}`.trim();
-    log(`Gate 1/2 第 ${round} 轮校验未通过，回传 delivery-planner-architect 修复`);
+    log(`Gate 1/2 第 ${round} 轮未通过，回传 delivery-planner 修复`);
   }
 
   if (!gatePassed) {
     throw new Error(`Gate 1/2 确定性校验在自动返工后仍未通过：\n${lastGateError}`);
   }
 
-  // 独立只读计划审查
+  // =========================================================================
+  // Phase 3: 独立只读计划审查（新实例，不共享 Phase 1 上下文）
+  // =========================================================================
+  phase("Phase 3: 独立计划审查与 Dry-Run 预览登记");
+
   reviewerAssignment = `计划审查-c${cycle}·v${planVersion}`;
-  const reviewer = agent(reviewerAssignment, { system: reviewerPersona });
+  const reviewer = agent(reviewerAssignment, { system: auditorPersona });
   const rev = await reviewer.ask<PlanReviewVerdict>(
     formatAssignment({
       id: `REVIEW-c${cycle}-${planVersion}`,
-      role: "plan-reviewer",
-      responsibility: `独立审查 ${issuesPlanPath}、${roadmapPath} 与 ${scheduleOutPath}，核对是否存在水平切片、遗漏共享基建或高风险低标问题。`,
+      role: "delivery-auditor",
+      responsibility: `执行职责 B：独立审查 ${issuesPlanPath}（含自动派生的 T1–T4 处方）、${roadmapPath} 与 ${scheduleOutPath}，核对是否存在水平切片、遗漏共享基建或单会话不可执行问题。`,
       inputs: [
         "blueprint/01-Issue拆解与DAG编排规范.md",
         "blueprint/03-Issue标准载荷与执行层动态拼装规范.md",
@@ -302,112 +282,42 @@ for (let cycle = 1; cycle <= maxReworkRounds + 1; cycle++) {
 
   report({ phase: `Phase 3 Review (Cycle ${cycle})`, status: rev.status, reviewer: reviewerAssignment });
 
-  if (rev.status !== "PASS") {
-    if (cycle > maxReworkRounds) {
-      throw new Error(`独立计划审查在 ${maxReworkRounds} 轮后仍未收敛：\n${rev.feedback}`);
-    }
-    revisionHint = rev.feedback;
-    continue;
-  }
-
-  // Phase 4: 原生 Escalation 人工拍板（提单前硬闸口）
-  phase("Phase 4: 原生 Escalation 人工拍板");
-  const approval = await planner.ask<HumanApprovalDecision>(
-    `请读取 ${roadmapPath}、${issuesPlanPath} 与 ${scheduleOutPath}，整理一份精简的排期摘要（含 Milestone 列表、Issue 总数、关键路径 critical_path、首批可并发前沿 ready_frontier、T3/T4 高风险清单与任何 split_waiver_reason），通过原生 Escalation 向工程负责人请求批准（当前模式=${mode}）。严禁替人自动批准；收到明确回复后返回 decision="approve" | "revise" | "abort" 及 notes。`,
-  );
-
-  report({ phase: "Phase 4 Human Approval", decision: approval.decision, notes: approval.notes });
-
-  if (approval.decision === "abort") {
-    return {
-      status: "aborted",
-      reason: approval.notes || "工程负责人中止了本次交付计划",
-      issuesPlanPath,
-    };
-  }
-  if (approval.decision === "approve") {
-    approved = true;
+  if (rev.status === "PASS") {
+    planApproved = true;
     break;
   }
-  revisionHint = `人工拍板调整意见：${approval.notes}`;
-}
-
-if (!approved) {
-  throw new Error("交付计划未在最大轮次内获得人工批准，已终止。");
-}
-
-// ===========================================================================
-// Phase 5: 平台无关幂等提单（仅 plan_and_publish 模式）
-// ===========================================================================
-let publishSummary: PublishSummary | null = null;
-
-if (mode === "plan_and_publish") {
-  phase("Phase 5: 平台无关幂等提单");
-
-  const publisherPersona = await loadPersona("issue-publisher");
-  const publisher = agent(`幂等提单·v${planVersion}`, { system: publisherPersona });
-  const pubInputs = [
-    "blueprint/02-平台无关幂等提单与ZCode工作流规范.md",
-    "blueprint/03-Issue标准载荷与执行层动态拼装规范.md",
-    issuesPlanPath,
-    scheduleOutPath,
-  ];
-  if (platformSkillPath) pubInputs.push(`目标平台操作 Skill：${platformSkillPath}`);
-
-  publishSummary = await publisher.ask<PublishSummary>(
-    formatAssignment({
-      id: `PUBLISH-${planVersion}`,
-      role: "issue-publisher",
-      responsibility: `严格按 ${scheduleOutPath} 的 topo_order 拓扑序，探测当前仓库目标托管平台（或使用提供的平台 Skill），按 plan_key 先查后建/更新真实 Milestone 与 Issues（正文严格遵循 03 蓝图的 7 段结构 + issue-envelope 尾块），每成功一条立即将 external_issue_ref 回写至 ${issuesPlanPath}。`,
-      inputs: pubInputs,
-      outputs: [issuesPlanPath],
-      forbidden: [
-        "严禁增删计划条目或修改难度档位/required_blocks",
-        "严禁跳过 plan_key 远端查重直接盲建",
-        "严禁伪造 external_issue_ref",
-      ],
-      doneWhen: ["全部目标 Milestone 与 Issue 均已幂等同步并回写 external_issue_ref"],
-    }),
-  );
-
-  report({ phase: "Phase 5 Publish", ...publishSummary });
-  if (publishSummary.errors.length > 0) {
-    throw new Error(`Phase 5 提单存在未解决错误（已保留已回写进度，可安全重跑恢复）：\n${publishSummary.errors.join("\n")}`);
+  if (cycle > maxReworkRounds) {
+    throw new Error(`独立计划审查在 ${maxReworkRounds} 轮后仍未收敛：\n${rev.feedback}`);
   }
+  reviewFeedback = rev.feedback;
 }
 
-// ===========================================================================
-// Phase 6: 登记交付计划并核对提单映射 (Gate 3)
-// ===========================================================================
-phase("Phase 6: 登记交付计划并核对提单映射");
+if (!planApproved) {
+  throw new Error("交付计划未在最大轮次内通过独立审查。");
+}
 
-const registered = await world.run("python3", [
-  "../tools/asset_board.py",
-  "register",
+// 确定性 Dry-Run 渲染全部标准 Issue 预览 + 登记 ASSETS.md + Gate 3 核验
+// 资产看板登记统一走 publish_issues.py --register（复用其内部封装的 asset_board.upsert_asset），
+// 避免工作流再直接依赖套件外的相对路径脚本。
+const dryRun = await world.run("python3", [
+  "scripts/publish_issues.py",
   "--project-root",
   projectRoot,
-  "--asset",
-  "delivery-plan",
-  "--summary",
-  "Issues, dependencies, and acceptance for this wave",
-  "--path",
-  "docs/03-delivery-plan/",
+  "--dry-run",
+  "--register",
 ]);
-if (registered.exitCode !== 0) {
-  throw new Error(`登记交付计划失败：\n${registered.stdout}\n${registered.stderr}`);
+if (dryRun.exitCode !== 0) {
+  throw new Error(`Dry-Run 预览渲染与 ASSETS.md 登记失败：\n${dryRun.stdout}\n${dryRun.stderr}`);
 }
 
-const gate3 = await world.run(
-  "python3",
-  buildGateArgs("3", projectRoot, { mode }),
-);
+const gate3 = await world.run("python3", buildGateArgs("3", projectRoot));
 if (gate3.exitCode !== 0) {
-  throw new Error(`Gate 3 交付计划登记与提单映射校验失败：\n${gate3.stdout}\n${gate3.stderr}`);
+  throw new Error(`Gate 3 交付计划登记检查失败：\n${gate3.stdout}\n${gate3.stderr}`);
 }
 
 await artifact.file("issues-plan", issuesPlanPath, {
   title: `平台无关 Issue 计划与执行处方 (v${planVersion})`,
-  description: "含 DAG 依赖、Steel Thread、T1-T4 执行底线与 external_issue_ref 映射。",
+  description: "已自动派生 T1–T4 难度、必选积木、就绪前沿与关键路径；审阅满意后执行 --apply 幂等提单。",
   primary: true,
 });
 await artifact.file("roadmap", roadmapPath, {
@@ -416,14 +326,14 @@ await artifact.file("roadmap", roadmapPath, {
 await artifact.file("asset-board", assetBoardPath, {
   title: "项目资产看板",
 });
-report({ phase: "Phase 6", status: "READY", mode, assetBoardPath });
+report({ phase: "Phase 3", status: "PLAN_READY", reviewer: reviewerAssignment, assetBoardPath });
 
 return {
-  status: "ready",
-  mode,
+  status: "plan_ready",
   planVersion,
   issuesPlanPath,
   roadmapPath,
+  renderedPreviewDir: `${planDir}/rendered-issues/`,
   assetBoardPath,
-  publishSummary,
+  nextApplyCommand: `python3 scripts/publish_issues.py --project-root ${projectRoot} --apply`,
 };

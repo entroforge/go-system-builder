@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Static linter & architecture auditor for agentic-delivery-planner ZCode workflow design.
 
-Verifies 5 deterministic rules:
+Verifies 6 deterministic rules:
   R1. Domain Purity: zero legacy REQ / reqId residue
   R2. ZCode Runtime Contract & Build Drift: /* zcode-workflow */, no import/export, sync report(), 3-arg artifact.file(), build.py --check
   R3. Persona & Agent Integrity: every loadPersona(role) maps to .zcode/agents/<role>.md with valid frontmatter + body; no orphan agents
   R4. Gate & Schema Referential Integrity: every referenced gate exists in validate_delivery_plan.py; every schemas/*.json parses
   R5. Blueprint-to-Code Phase Sync: every phase() in .dwf.ts is reflected in blueprint/02
+  R6. Dependency Boundary: workflows may only call scripts/ inside this toolkit; no "../" relative path escaping the toolkit
 
 Usage:
     python3 scripts/audit_workflow_design.py
@@ -174,6 +175,25 @@ def check_r5_blueprint_sync(root: Path) -> list[str]:
     return errors
 
 
+def check_r6_dependency_boundary(root: Path) -> list[str]:
+    """R6: workflows may only call scripts inside this toolkit.
+
+    A "../" relative path means the workflow silently depends on the caller's CWD
+    and on files outside this toolkit (e.g. a second asset-board entry point).
+    """
+    errors: list[str] = []
+    wf_dir = root / ".zcode" / "workflows"
+    for wf in sorted(wf_dir.glob("*.dwf.ts")) if wf_dir.exists() else []:
+        rel = wf.relative_to(root)
+        src = wf.read_text(encoding="utf-8")
+        for match in re.finditer(r'"([^"\n]*\.\.[^"\n]*)"', src):
+            errors.append(
+                f"[R6 依赖边界] {rel} 引用了套件外的相对路径: '{match.group(1)}'"
+                "（工作流只允许调用本套件 scripts/ 下的脚本）"
+            )
+    return errors
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Static linter & architecture auditor for agentic-delivery-planner.")
     parser.add_argument("--root", default=str(Path(__file__).resolve().parents[1]))
@@ -187,6 +207,7 @@ def main() -> int:
     errors.extend(check_r3_persona_integrity(root))
     errors.extend(check_r4_gate_and_schema_integrity(root))
     errors.extend(check_r5_blueprint_sync(root))
+    errors.extend(check_r6_dependency_boundary(root))
 
     if errors:
         print(f"WORKFLOW DESIGN AUDIT FAILED ({len(errors)} issues):")
@@ -194,7 +215,7 @@ def main() -> int:
             print(f"  - {e}")
         return 1
 
-    print(f"WORKFLOW DESIGN AUDIT PASSED (R1~R5 all green): root={root}")
+    print(f"WORKFLOW DESIGN AUDIT PASSED (R1~R6 all green): root={root}")
     return 0
 
 
