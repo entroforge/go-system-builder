@@ -1,6 +1,6 @@
 # 02-U2 视觉语言与多维 Tokens 规范
 
-> **本体层定位（U2：五官、皮肤与外显编码层）**：承接 [U1 设计宪法](01-U1设计宪法与概念转化规范.md) 的立场与「一核三投射」机制，将抽象原则编码为**受众 0.1 秒可感知、1 秒可归属、3 秒可读懂、且跨主题/跨表面/跨代码零漂移**的视觉语言与多维 W3C DTCG Design Tokens 资产。
+> **本体层定位（U2：五官、皮肤与外显编码层）**：承接 [U1 设计宪法](01-U1设计宪法与概念转化规范.md) 的立场与「一核三投射」机制，将抽象原则编码为**受众 0.1 秒可感知、1 秒可归属、3 秒可读懂、且跨主题/跨接触面/跨代码零漂移**的视觉语言与多维 W3C DTCG Design Tokens 资产。
 
 ---
 
@@ -58,7 +58,7 @@ flowchart TD
 4. **缺字/无授权系统回退链（Fallback）**：明确网络字体加载失败或本地环境缺失时的系统替代字体栈，确保回退后段落不爆行、层级不散架。
 
 ### 4. 闭包 `D-S4`：图形/图标权限分离与微缩光学精修
-- **同源图形权限分离**：品牌签名/主标（Logo）严禁充当图片容器或被裁切；独立辅助图形/底纹须明确可出现区域与退让条件（详见 U3 表面三级强度衰减）。
+- **同源图形权限分离**：品牌签名/主标（Logo）严禁充当图片容器或被裁切；独立辅助图形/底纹须明确可出现区域与退让条件（详见 U3 表达强度三级衰减）。
 - **微缩尺度阶梯与光学补偿**：图标按 `16px / 20px / 24px` 统一网格与线宽（如 `1.5px`），`16px` 微缩版本须消除过密交接粘连；标志最小尺寸须标明测量方向与像素底线，并配套单色/反白变体。
 
 ### 5. 闭包 `D-S5`：相对模数网格与跨画幅参数存法
@@ -76,20 +76,24 @@ Layer 1: Primitive Tokens（物理色阶与基础刻度 —— Options）
 Layer 2: Semantic Tokens（按四维正交映射的语义角色 —— Decisions）
    ├── 维度 1：Brand（S-1 单品牌默认 / S-2~S-4 多品牌覆写）
    ├── 维度 2：Mode（light / dark / high-contrast）
-   ├── 维度 3：Surface（expressive / transitional / productive 表达强度）
+   ├── 维度 3：Intensity（expressive / transitional / productive 表达强度）
    └── 维度 4：Density（compact / comfortable / spacious 空间密度）
    ↓  组件与业务页面的唯一合法默认消费层
 Layer 3: Component Tokens（少量高频组件专属约束变量）
    └── 不仅存颜色，更存结构防错约束（如 --ui-card-min-height: auto 防长文截断、--ui-btn-reject-contrast-min: 4.5）
 ```
 
+> **维度命名说明**：四维正交矩阵为 `Brand × Intensity × Mode × Density`。**`Intensity`（表达强度）不叫 `Surface`**——`surface` 在本系统**唯一指接触面**（`marketing` / `portal` / `workspace`），见 [03 规范命名唯一义词表](03-U3Vue3组件架构与表面体验规范.md)。原 `semantic.surface.tokens.json` 与 `data-surface` 属性随之更名为 `semantic.intensity.tokens.json` 与 `data-intensity`。
+
 ### 1. 文件目录与消费边界
+
+> **路径基准**：下表路径均**相对规范目录 `ui-system/spec/`**，唯一路径表见 [05 规范 §6.1](05-ZCode动态工作流与门禁规范.md)；组件库目录不保留第二份 Token 源文件与编译产物。
 
 | 层级 | 文件路径 | 职责与命名示例 | 消费边界 |
 | --- | --- | --- | --- |
 | **Primitive** | `tokens/primitive.tokens.json` | 原始色阶、字号、4px 步进间距、圆角、字重、时长物理值。例：`color.slate.900`、`space.4`（`16px`）、`radius.md`（`6px`） | **仅允许在 Semantic 层引用**；禁止组件或业务页直接调用 |
 | **Semantic (Mode)** | `tokens/semantic.light.tokens.json`<br>`tokens/semantic.dark.tokens.json` | 界面用途语义映射。例：`bg.canvas`、`bg.surface`、`bg.subtle`、`fg.primary`、`fg.muted`、`border.default`、`border.focus`、`accent.primary.bg`、`status.danger.bg`、`status.danger.fg`、`status.unknown.bg` | **组件与页面的唯一合法默认消费层** |
-| **Semantic (Surface & Density)** | `tokens/semantic.density.tokens.json`<br>`tokens/semantic.surface.tokens.json` | 按 `compact / comfortable / spacious` 映射控件高度、表格行高与内边距；按 `expressive / transitional / productive` 映射装饰强度与字号阶梯 | 通过容器属性 `data-density` / `data-surface` 局部或全局生效 |
+| **Semantic (Intensity & Density)** | `tokens/semantic.intensity.tokens.json`<br>`tokens/semantic.density.tokens.json` | 按 `expressive / transitional / productive` 映射装饰强度与字号阶梯；按 `compact / comfortable / spacious` 映射控件高度、表格行高与内边距 | 通过容器属性 `data-intensity` / `data-density` 局部或全局生效 |
 | **Semantic (Brand，Scale 级可选)** | `tokens/brands/<brand-id>.tokens.json` | 仅在 `S-2 ~ S-4` 多品牌耦合时存在，覆写 `accent.*` 或特定品牌语义角色 | 严禁修改组件结构与可访问性对比度底线 |
 | **Component** | `tokens/component.tokens.json` | 高频组件专属变量与工程约束。例：`table.header.bg`、`input.focus.ring`、`modal.backdrop`、`card.content.minHeight` | 仅在对应组件内部消费，避免过度膨胀 |
 
@@ -120,12 +124,15 @@ Layer 3: Component Tokens（少量高频组件专属约束变量）
 Token 编译器（`scripts/token_compiler.py`）从 `tokens/*.tokens.json` 单一事实源确定性生成三份产物（严禁手改生成文件）：
 
 1. **`dist/tokens/tokens.css`（运行时多维语义变量源）**：
-   - 在 `:root`（默认 Light + 默认密度）与 `[data-theme="dark"], .dark`、`[data-density="compact"]`、`[data-surface="productive"]` 下分别输出全部 `--ui-*` CSS Variables；
+   - 在 `:root`（默认 Light + 默认密度）与 `[data-theme="dark"], .dark`、`[data-density="compact"]`、`[data-intensity="productive"]` 下分别输出全部 `--ui-*` CSS Variables；
    - 不向组件默认样式类暴露原始 Primitive 色阶，从源头杜绝误用。
 2. **`dist/tokens/tailwind-theme.css`（Tailwind v4 `@theme inline` 映射，或兼容 v3 preset）**：
+   - **默认色板分级锁死策略**：`mvb` 期保留 Tailwind 默认工具类避免早期探索卡顿（仅靠静态检查拦硬编码 `#hex`）；进入 `standard` / `scale` 期且 Semantic Token 覆盖完备后，在 `@theme` 中启用 `--color-*: initial;` 清空默认色板（或仅对业务目录开启 Lint 强约束），切断模型的 `bg-blue-500` 通用样式先验。
+     - **验收归属**：编译侧（`token_compiler.py` 在 `standard`/`scale` 期确定性输出 `--color-*: initial;`）由 **Gate 1** 覆盖；消费侧"禁默认色板类（`bg-blue-500` 等）"的静态拦截属 **M2/M3**，本轮无确定性门禁承载（见 [05 规范 §5.1 规则归属表](05-ZCode动态工作流与门禁规范.md)），本轮 `done_when` **不计**消费侧拦截。
    ```css
    /* 由 token_compiler.py 自动生成，禁止手动编辑 */
    @theme inline {
+     /* standard / scale 期启用：--color-*: initial; */
      --color-canvas: var(--ui-bg-canvas);
      --color-surface: var(--ui-bg-surface);
      --color-fg-primary: var(--ui-fg-primary);
