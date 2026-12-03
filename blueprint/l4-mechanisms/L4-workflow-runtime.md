@@ -92,6 +92,13 @@ Agent 侧 `CreateSession` 创建的是 Desktop 可见会话，但工具只暴露
 
 若希望子 Agent 不再逐次审批，必须先把**父会话**切换为 `guarded` 或 `yolo`，再启动新的工作流 run。已经启动的 run 使用启动时记录的 `subagentPermissionMode`，随后切换父会话模式不会自动改写该 run。
 
+推荐操作流程：
+
+1. 用户在目标项目的 Desktop UI 中创建会话，并选择“自主模式”或“完全访问”；
+2. 用户把该会话 ID 交给 orchestrator；
+3. orchestrator 使用 `SendToSession` 将工作流指令发送到该会话，而不是再用 `CreateSession` 新建默认 `build` 会话；
+4. 工作流在该会话内启动，子 Agent 继承用户预设的权限模式。
+
 ## 9. 作者约束
 
 - 不嵌套工作流；

@@ -99,7 +99,7 @@ flowchart TB
 
 ### 5.2 下游交接
 
-Apply 完成后，所有无未解前置依赖的 Issue 自动组成初始 **`ready_frontier`**，直接交由 **[L3 执行层单 Issue 并发执行工作流](L3-wf-issue-execution.md)** 并发领取与交付。
+Apply 完成后，所有无未解前置依赖的 Issue 自动组成初始 **`ready_frontier`**，直接交由 **[L3 WF-E1 单 Issue 切片交付](L3-wf-issue-delivery.md)** 并发领取与交付。
 ## 6. 理论依据与业界实践支撑
 
 本工作流的“Plan/Apply 两段式 + 曳光弹与 SPIDR 拆单 + 逐条状态回写”直接借鉴了基础设施即代码（IaC）与敏捷工程领域的三项经典实践：

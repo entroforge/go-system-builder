@@ -140,6 +140,6 @@ L4 不能只列接口和禁止事项，也不能在多个文档中重复发明�
 
 ## 实现边界
 
-本仓库作为多专精工作流的汇总框架，设计层由独立专精的 ZCode 工作流承载，执行层以平台无关的 **Issue + PR/MR + CI/CD** 驱动（具体平台操作由执行 Agent 调用 `gh` / `glab` / API 或对应平台 Skill 完成）。当前仓库仍保留历史 Go/Claude 实现，各专精工作流正按总纲逐步独立落地：目前已完成 [agentic-ui-system](../agentic-ui-system/README.md)、[agentic-admin-spec](../agentic-admin-spec/README.md) 与 [agentic-delivery-planner](../agentic-delivery-planner/README.md)（已冻结至 `v0.4.0`），S6+ 执行层与测试治理 Skill 正在按 [L3-wf-issue-execution.md](l3-workflows/L3-wf-issue-execution.md) 推进；不能因蓝图存在而推断全部实现已验收完成。
+本仓库作为多专精工作流的汇总框架，设计层由独立专精的 ZCode 工作流承载，执行层以平台无关的 **Issue + PR/MR + CI/CD** 驱动（具体平台操作由执行 Agent 调用 `gh` / `glab` / API 或对应平台 Skill 完成）。当前仓库仍保留历史 Go/Claude 实现，各专精工作流正按总纲逐步独立落地：目前已完成 [agentic-ui-system](../agentic-ui-system/README.md)、[agentic-admin-spec](../agentic-admin-spec/README.md) 与 [agentic-delivery-planner](../agentic-delivery-planner/README.md)（已冻结至 `v0.4.0`），执行层 4 条独立工作流（[WF-E1](l3-workflows/L3-wf-issue-delivery.md)、[WF-E2](l3-workflows/L3-wf-pr-remediation.md)、[WF-E3](l3-workflows/L3-wf-t4-audit.md)、[WF-E4](l3-workflows/L3-wf-mainline-incident.md)）与测试治理 Skill 正在逐步落地；不能因蓝图存在而推断全部实现已验收完成。
 
 所有专精工作流通过项目根目录的 `ASSETS.md` 交接。这份文件一开始是空的三列表。每个工作流的最后一步调用 `tools/asset_board.py register`，把本次目录登记上去；漏登记则工作流未完成，下游找不到该产出。Issue 清单留在交付计划自己的目录里，由它桥接至目标平台的 Issue 与 CI/CD 流水线。单次执行状态由 ZCode journal 管理，不可重复副作用必须幂等化。真实 ZCode 与目标托管平台验收必须单独记录，不能用文档、单元测试或静态检查替代。

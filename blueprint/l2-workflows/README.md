@@ -100,7 +100,7 @@ flowchart TB
 
 ## 6. 向 L3 与 L4 的结构展开
 
-- **向 L3 展开（[L3 动态工作流编排总纲](../l3-workflows/README.md)）**：设计层按专业域拆分为独立 Workflow（`agentic-ui-system`、`agentic-admin-spec`、`agentic-delivery-planner`）；执行层落地为单 Issue 两层黑盒执行工作流（`L3-wf-issue-execution.md`）；每个 Workflow 均在 L3 以独立蓝图讲透理念、编排、契约与结果预期。
+- **向 L3 展开（[L3 动态工作流编排总纲](../l3-workflows/README.md)）**：设计层按专业域拆分为独立 Workflow（`agentic-ui-system`、`agentic-admin-spec`、`agentic-delivery-planner`）；执行层按事件与生命周期拆分为 4 条短生命周期工作流（`L3-wf-issue-delivery.md`、`L3-wf-pr-remediation.md`、`L3-wf-t4-audit.md`、`L3-wf-mainline-incident.md`）并配合 2 条零 Token 平台原生 CI（CI-1 / CI-2）；每个 Workflow 均在 L3 以独立蓝图讲透理念、编排、契约与结果预期。
 - **向 L4 展开（[L4 ZCode 原生机制](../l4-mechanisms/README.md)）**：跨工作流共用的协作机制（Agent Team 与 Skill 挂载、交叉审查、返工路由与 DCR、停顿恢复）以及 ZCode 平台底层原语（`ASSETS.md`、Run/Journal、Routing Kit、`world.run` 与 Worktree），统一归口在 L4。
 
 ## 7. 全局硬边界

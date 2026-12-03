@@ -6,7 +6,7 @@
 
 本规范精确限定于两类需要高强度语义背书的场景：
 - **设计层全链路（主战场）**：`agentic-ui-system`、`agentic-admin-spec`、`agentic-delivery-planner` 等设计工作流的领域建模、状态机、契约与拆单质量无法单靠编译器验证，且缺陷会在下游放大到多条 Issue，因此设计层默认执行本规范的独立交叉审查拓扑。
-- **执行层 T4 高危变更（按需专项闸口）**：执行层常规 T1–T3 切片由 [L3 执行层单 Issue 执行工作流](../l3-workflows/L3-wf-issue-execution.md) 的两层黑盒测试与零 Token 静态底线把关；仅当 `issue-envelope.difficulty_tier == "T4"`（涉及资金/支付、认证鉴权、不可逆 DDL 迁移或破坏性 API）时，在 PR 合并前按需启用本规范的只读专项安全/迁移审计。
+- **执行层 T4 高危变更（按需专项闸口）**：执行层常规 T1–T3 切片由 [L3 WF-E1 单 Issue 切片交付](../l3-workflows/L3-wf-issue-delivery.md) 与 [WF-E3 T4 专项审计](../l3-workflows/L3-wf-t4-audit.md) 的两层黑盒测试与零 Token 静态底线把关；仅当 `issue-envelope.difficulty_tier == "T4"`（涉及资金/支付、认证鉴权、不可逆 DDL 迁移或破坏性 API）时，在 PR 合并前按需启用本规范的只读专项安全/迁移审计。
 
 ## 2. 基本审查拓扑
 

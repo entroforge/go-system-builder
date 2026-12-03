@@ -18,7 +18,7 @@
 | 专业域 | 承载形态 | 核心职责 | 演进模式 |
 | --- | --- | --- | --- |
 | **S0 公共基线与定界** | 自由人机对话（不绑死固定 Workflow） | 沉淀系统愿景、子系统划分（Context Map）、技术栈选型、ADR 与跨子系统共享契约 | 高自由度探索，按需演进；结束前登记目录上板即可接入下游 |
-| **S1/S2 视觉与组件基线** | **[agentic-ui-system](../../agentic-ui-system/README.md)** | 产出视觉语言、三层 DTCG Tokens 与 Vue 3 组件库，执行 U1–U4 门禁 | 支持前置初始化（`bootstrap`）及实现期缺组件时的循环迭代（`iterate`） |
+| **S1/S2 视觉与组件基线**<br>*(S1 = 视觉基线锁定，S2 = 组件与数字表面规范)* | **[agentic-ui-system](../../agentic-ui-system/README.md)** | 产出视觉语言、三层 DTCG Tokens 与 Vue 3 组件库，执行 U1–U4 门禁 | 支持前置初始化（`bootstrap`）及实现期缺组件时的循环迭代（`iterate`） |
 | **S2/S3 子系统整体设计** | **[agentic-admin-spec](../../agentic-admin-spec/README.md)**（后台域）<br>*(C 端/纯后端等域按业务形态扩展)* | 以单个完整子系统为单位，产出演进台阶、OOUX/ORCA、Event Modeling、Floorplans、六态原型与 16 条交叉审计 | 设计看子系统全局，交付按 `L1-a → L1-b → L2 → L3` 演进台阶分波次推进 |
 | **S4/S5 交付收口与提单** | **[agentic-delivery-planner](../../agentic-delivery-planner/README.md)** | 承上启下的龙骨：跨子系统一致性审计、曳光弹/SPIDR 拆单、确定性处方派生、独立终审与幂等提单 | 采用 Terraform 式 **Plan / Apply** 两段式，支持多波次增量拆单与幂等刷新 |
 
@@ -178,7 +178,7 @@ S0–S5 仅作覆盖审计标签，不构成全局运行时状态机：
 | 标签 | 关注点 | 主责载体 | 完成证据 |
 | --- | --- | --- | --- |
 | **S0** | 系统意图、子系统划分与公共技术基线 | 自由对话沉淀（Charter / Context Map / ADR / Shared Contracts） | 人工确认的基线文档并登记至 `ASSETS.md` |
-| **S1** | 范围锁定与演进定界 | 子系统专精工作流首阶段（如 `agentic-admin-spec` Stage 0） | 人工锁定的演进台阶、单向闭包与 `outOfScopeList` |
+| **S1** | **范围与视觉基线锁定** | 子系统专精工作流首阶段（如 `agentic-admin-spec` Stage 0，锁定范围与演进定界）+ **`agentic-ui-system`**（锁定视觉基线：U1 设计宪法与 U2 多维 Tokens） | 人工锁定的演进台阶、单向闭包与 `outOfScopeList`；已冻结的 `00-design-constitution.json`、编译通过的 Tokens 与经人工确认的 Style Showcase |
 | **S2** | 视觉组件基线与子系统整体设计 | `agentic-ui-system`、子系统专精工作流 | UI Tokens/组件门禁、子系统 `SPEC.md` 与六态原型 |
 | **S3** | 共享契约与子系统数据/接口契约 | Shared Contracts、子系统专精工作流 | 契约 Schema、DDL/API 规格与独立交叉审查报告 |
 | **S4** | 跨子系统一致性审计与 Issue DAG 拆解 | `agentic-delivery-planner`（Plan 阶段） | C1–C8 `PASS` 审计报告、无环 `issues-plan.json`、Gate 1/2 绿灯 |
