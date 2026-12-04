@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentic-ui-system.local/schemas/component-meta.schema.json",
+  "title": "单组件元数据契约",
+  "description": "校验组件库目录内的 Ui<Name>.meta.json：组件生命周期状态、退役替代方案与移除版本，以及“何时用 / 何时不用 / 隐性红线”三行决策信息。该文件是 registry.json 的补充来源，由 vue-component-meta 一并萃取。字段口径对齐 blueprint/03-U3Vue3组件架构与表面体验规范.md 第七节与 blueprint/04 第七节退役流。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "name",
+    "status",
+    "replacement",
+    "removalRelease",
+    "useWhen",
+    "avoidWhen",
+    "rules"
+  ],
+  "properties": {
+    "name": {
+      "type": "string",
+      "pattern": "^Ui[A-Z][A-Za-z0-9]*$",
+      "description": "组件名，必须与所在目录名 Ui<Name>/ 及 02-component-spec.json 中的 name 完全一致"
+    },
+    "status": {
+      "type": "string",
+      "enum": ["draft", "candidate", "frozen", "exception", "deprecated", "archived"],
+      "description": "工件六态生命周期状态；deprecated 须立即从 ui_search 默认结果与 ui-index.md 中隐身，archived 必须已在 retired-ledger.md 留有墓碑"
+    },
+    "replacement": {
+      "type": ["string", "null"],
+      "pattern": "^Ui[A-Z][A-Za-z0-9]*$",
+      "description": "替代组件名；status 为 deprecated 时必须指向一个存在的组件，为其他状态时可为空"
+    },
+    "removalRelease": {
+      "type": ["string", "null"],
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$",
+      "description": "计划移除的发布版本号（SemVer）；status 为 deprecated 时必填，为其他状态时可为 null"
+    },
+    "useWhen": {
+      "type": "string",
+      "minLength": 4,
+      "maxLength": 400,
+      "description": "何时使用该组件（对应 @useWhen JSDoc）：必须给出可判断的使用条件，禁止写“都需要”"
+    },
+    "avoidWhen": {
+      "type": "string",
+      "minLength": 4,
+      "maxLength": 400,
+      "description": "何时不使用该组件（对应 @avoidWhen JSDoc）：必须给出替代指向或替代自行实现的条件"
+    },
+    "rules": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 3,
+      "description": "TS 表达不了的隐性红线清单（对应 @rules JSDoc），1~3 条"
+    },
+    "aliases": {
+      "type": "array",
+      "maxItems": 10,
+      "description": "可选别名列表（对应 @aliases），用于承接模型常用搜索词，如 AlertDialog、Modal",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 40
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "status": { "const": "deprecated" } },
+        "required": ["status"]
+      },
+      "then": {
+        "required": ["replacement", "removalRelease"],
+        "properties": {
+          "replacement": { "type": "string" },
+          "removalRelease": { "type": "string" }
+        }
+      }
+    }
+  ]
+}

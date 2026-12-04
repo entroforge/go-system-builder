@@ -1,0 +1,51 @@
+{
+  "schema_version": "1.0",
+  "audit_key": "acme/repo#46@4123456789abcdef0123456789abcdef01234567",
+  "pr_number": 46,
+  "commit_sha": "4123456789abcdef0123456789abcdef01234567",
+  "difficulty_tier": "T4",
+  "risk_tags": ["security_auth"],
+  "remediation_round": 0,
+  "checks": [
+    {
+      "risk_tag": "security_auth",
+      "check_id": "auth.route_guard",
+      "status": "PASS",
+      "severity": "INFO",
+      "summary": "路由鉴权已挂载",
+      "evidence": [],
+      "rationale": "缺少证据必须被阻断"
+    },
+    {
+      "risk_tag": "security_auth",
+      "check_id": "auth.object_authz",
+      "status": "PASS",
+      "severity": "INFO",
+      "summary": "对象归属已校验",
+      "evidence": [{ "path": "internal/agentauth/activation.go", "line_start": 1 }],
+      "rationale": "fixture"
+    },
+    {
+      "risk_tag": "security_auth",
+      "check_id": "auth.secrets",
+      "status": "PASS",
+      "severity": "INFO",
+      "summary": "无硬编码秘密",
+      "evidence": [{ "path": "internal/agentauth/working.go", "line_start": 1 }],
+      "rationale": "fixture"
+    },
+    {
+      "risk_tag": "security_auth",
+      "check_id": "auth.denial_tests",
+      "status": "PASS",
+      "severity": "INFO",
+      "summary": "拒绝用例存在",
+      "evidence": [{ "path": "internal/agentauth/blocked_test.go", "line_start": 1 }],
+      "rationale": "fixture"
+    }
+  ],
+  "blockers": ["auth.route_guard 缺少证据"],
+  "conclusion": "REJECT",
+  "human_approval_required": true,
+  "automated_merge": false
+}

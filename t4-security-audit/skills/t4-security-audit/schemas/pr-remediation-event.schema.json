@@ -1,0 +1,174 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://go-system-builder.local/schemas/pr-remediation-event.schema.json",
+  "title": "WF-E2 PR remediation event",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "event_id",
+    "trigger",
+    "pr_number",
+    "issue",
+    "repro_argv",
+    "cumulative_rounds",
+    "same_failure_rounds"
+  ],
+  "properties": {
+    "schema_version": { "const": "1.0" },
+    "event_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{2,127}$"
+    },
+    "trigger": {
+      "enum": ["ci_failed", "merge_conflict", "review_request_changes", "t4_reject"]
+    },
+    "pr_number": { "type": "integer", "minimum": 1 },
+    "issue": { "$ref": "#/$defs/issue" },
+    "repro_argv": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "design_target": { "$ref": "#/$defs/designTarget" },
+    "ci": { "$ref": "#/$defs/ci" },
+    "merge": { "$ref": "#/$defs/merge" },
+    "review": { "$ref": "#/$defs/review" },
+    "t4": { "$ref": "#/$defs/t4" },
+    "cumulative_rounds": { "type": "integer", "minimum": 0 },
+    "same_failure_rounds": { "type": "integer", "minimum": 0 }
+  },
+  "$defs": {
+    "designTarget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["asset_dir", "target", "change_class"],
+      "properties": {
+        "asset_dir": {
+          "type": "string",
+          "pattern": "^(?!/)(?!.*\\.\\./)[A-Za-z0-9._/-]+$"
+        },
+        "target": {
+          "type": "string",
+          "pattern": "^(foundation|ui-system|subsystem:[A-Za-z0-9_-]+)$"
+        },
+        "change_class": { "enum": ["Class B", "Class C"] }
+      }
+    },
+    "issue": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "issue_number",
+        "plan_key",
+        "branch",
+        "write_paths",
+        "docs_anchors",
+        "required_acs"
+      ],
+      "properties": {
+        "issue_number": { "type": "integer", "minimum": 1 },
+        "plan_key": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+        },
+        "branch": { "type": "string", "pattern": "^feat/.+" },
+        "write_paths": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "docs_anchors": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "required_acs": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "ci": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "attempt",
+        "max_attempts",
+        "failed_tests",
+        "logs_path",
+        "trace_paths"
+      ],
+      "properties": {
+        "status": { "enum": ["failed", "flaky", "infra_failure", "passed"] },
+        "attempt": { "type": "integer", "minimum": 1 },
+        "max_attempts": { "type": "integer", "minimum": 1 },
+        "failed_tests": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "logs_path": { "type": "string", "minLength": 1 },
+        "trace_paths": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "merge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["base_branch", "base_sha", "head_sha", "conflict_files"],
+      "properties": {
+        "base_branch": { "type": "string", "minLength": 1 },
+        "base_sha": { "type": "string", "minLength": 1 },
+        "head_sha": { "type": "string", "minLength": 1 },
+        "conflict_files": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "review": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state", "comments"],
+      "properties": {
+        "state": { "const": "request_changes" },
+        "comments": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/reviewComment" }
+        }
+      }
+    },
+    "reviewComment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "platform_id", "body"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "platform_id": { "type": "string", "minLength": 1 },
+        "path": { "type": "string", "minLength": 1 },
+        "line": { "type": "integer", "minimum": 1 },
+        "body": { "type": "string", "minLength": 1 }
+      }
+    },
+    "t4": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["verdict", "report_path", "findings"],
+      "properties": {
+        "verdict": { "const": "reject" },
+        "report_path": { "type": "string", "minLength": 1 },
+        "findings": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  }
+}

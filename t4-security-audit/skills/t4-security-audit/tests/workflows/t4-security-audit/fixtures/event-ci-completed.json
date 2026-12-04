@@ -1,0 +1,31 @@
+{
+  "repository": "acme/repo",
+  "pr": {
+    "number": 47,
+    "commit_sha": "7123456789abcdef0123456789abcdef01234567",
+    "base": "main",
+    "head": "feat/12-ci-completed",
+    "title": "T4 slice with completed successful check",
+    "body": "GitHub check-run uses status=completed and conclusion=success."
+  },
+  "issue": {
+    "number": 12,
+    "plan_key": "12-ci-completed",
+    "branch": "feat/12-ci-completed",
+    "difficulty_tier": "T4",
+    "risk_tags": ["security_auth"],
+    "docs_anchors": ["docs/01-foundation/shared-contracts/http-api.md"],
+    "required_acs": ["AC-1"],
+    "repro_command": "python3 -m unittest tests.auth",
+    "write_paths": ["internal/agentauth/"]
+  },
+  "ci": {
+    "required_checks": [
+      { "name": "ci-1", "status": "completed", "conclusion": "success" }
+    ]
+  },
+  "diff": {
+    "diff_path": "tests/workflows/t4-security-audit/fixtures/pr.diff"
+  },
+  "remediation_round": 0
+}

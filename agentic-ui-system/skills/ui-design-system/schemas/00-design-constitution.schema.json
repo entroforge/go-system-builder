@@ -1,0 +1,276 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentic-ui-system.local/schemas/00-design-constitution.schema.json",
+  "title": "U1 设计宪法冻结契约",
+  "description": "校验 ui-system/spec/00-design-constitution.json：定位取舍、关系姿态、一核三投射核心机制、接触面清单、多产品耦合光谱、视觉参数与负向禁令。Gate 0 的结构判定依据，字段口径严格对齐 blueprint/01-U1设计宪法与概念转化规范.md 第六节。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "project_name",
+    "tier",
+    "positioning",
+    "stance",
+    "core_mechanism",
+    "surfaces",
+    "coupling_level",
+    "themes",
+    "default_theme",
+    "visual_parameters",
+    "negative_rules",
+    "status",
+    "evidence_level"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "2.0",
+      "description": "契约版本号；当前固定为 2.0（取代并向上兼容旧的 00-style-brief.json）"
+    },
+    "project_name": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 64,
+      "pattern": "^[\\w\\u4e00-\\u9fff][\\w\\u4e00-\\u9fff .-]{1,63}$",
+      "description": "项目唯一名称，必须与目标项目一致"
+    },
+    "tier": {
+      "type": "string",
+      "enum": ["mvb", "standard", "scale"],
+      "description": "分级切片：mvb = MVB 最小可用蓝图、standard = 首触点完整版、scale = 规模化多表面工业包"
+    },
+    "positioning": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "现实诊断与真实取舍：目标用户、替代参照与优先取舍",
+      "required": ["target_users", "alternatives", "priority_tradeoff"],
+      "properties": {
+        "target_users": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 500,
+          "description": "目标用户画像与使用场景，禁止写“所有用户”“任何场景”这类无边界表述"
+        },
+        "alternatives": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 8,
+          "description": "真实替代参照清单（行业直接竞品界面、跨品类或传统工具替代），至少 2 条才构成可比对象",
+          "items": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 200
+          }
+        },
+        "priority_tradeoff": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 500,
+          "description": "可审计的优先取舍：明确“优先保障什么、明确放弃什么”，禁止“追求简洁与美观的平衡”式伪取舍"
+        }
+      }
+    },
+    "stance": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "关系姿态与主次性格：系统以什么姿态面对用户，以及冲突时谁无条件退让",
+      "required": ["relation_verb", "primary_trait", "secondary_trait", "conflict_yield_rule"],
+      "properties": {
+        "relation_verb": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 200,
+          "description": "核心关系动词：系统与用户打交道的姿态，必须说明决定权归属"
+        },
+        "primary_trait": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120,
+          "description": "主性格：负责 80% 常规工作流的气质与节奏"
+        },
+        "secondary_trait": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120,
+          "description": "补充性格：仅允许在欢迎页、空态引导与里程碑反馈等局部点缀中出现"
+        },
+        "conflict_yield_rule": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 500,
+          "description": "冲突退让死令：表现力与可读性/操作安全冲突时谁无条件退让，Gate 0 强制校验其非空"
+        }
+      }
+    },
+    "core_mechanism": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "「一核三投射」概念转化桥：一个核心生成机制同时投射到界面语言、视觉语法与交互仪式",
+      "required": [
+        "tension",
+        "mechanism_name",
+        "verbal_projection",
+        "visual_projection",
+        "ritual_projection"
+      ],
+      "properties": {
+        "tension": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 300,
+          "description": "核心产品张力：需要被机制化解的真实矛盾"
+        },
+        "mechanism_name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120,
+          "description": "核心生成机制名称，须可操作、可推导"
+        },
+        "verbal_projection": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 500,
+          "description": "投射①：界面语言与状态词典的推导规则"
+        },
+        "visual_projection": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 500,
+          "description": "投射②：视觉构造语法（结构线框、模数网格、色域配比）的推导规则"
+        },
+        "ritual_projection": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 500,
+          "description": "投射③：标志性交互仪式（确认阀门、可逆回退、未知态兜底）的推导规则"
+        }
+      }
+    },
+    "surfaces": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 3,
+      "description": "本系统覆盖的接触面清单，决定默认表达强度与密度；非空为 Gate 0 硬条件",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "intensity", "default_density"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "enum": ["marketing", "portal", "workspace"],
+            "description": "接触面唯一标识：marketing = 传播展示面、portal = 导览门户面、workspace = 生产力与高后果操作面"
+          },
+          "intensity": {
+            "type": "string",
+            "enum": ["expressive", "transitional", "productive"],
+            "description": "默认表达强度档位：严禁用 surface 或 mode 表达强度"
+          },
+          "default_density": {
+            "type": "string",
+            "enum": ["compact", "comfortable", "spacious"],
+            "description": "默认空间密度档位"
+          }
+        }
+      }
+    },
+    "coupling_level": {
+      "type": "string",
+      "enum": ["S-1", "S-2", "S-3", "S-4"],
+      "description": "多产品/子系统视觉耦合光谱：S-1 同源复刻、S-2 家族变奏、S-3 背书独立、S-4 白标换肤"
+    },
+    "themes": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 3,
+      "uniqueItems": true,
+      "description": "本系统实际声明的明暗主题集合；所有主题矩阵校验（WCAG、灌测）只覆盖本数组中实际声明的主题，未声明主题不得宣称通过",
+      "items": {
+        "type": "string",
+        "enum": ["light", "dark", "high-contrast"]
+      }
+    },
+    "default_theme": {
+      "type": "string",
+      "enum": ["light", "dark", "high-contrast"],
+      "description": "默认明暗主题；必须是 themes[] 中已声明的取值之一（枚举由本 Schema 约束，取值一致性由 Gate 0 校验器判定）"
+    },
+    "visual_parameters": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "可数学校验的视觉参数：中性色倾向、主强调色、面积上限、层次策略、圆角与排版基数",
+      "required": [
+        "neutral_bias",
+        "accent_hue",
+        "accent_area_cap_percent",
+        "elevation_strategy",
+        "radius_scale",
+        "typography_base_px",
+        "tabular_nums_required"
+      ],
+      "properties": {
+        "neutral_bias": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60,
+          "description": "中性色温倾向，如 cool-slate、warm-neutral"
+        },
+        "accent_hue": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60,
+          "description": "主强调色取向，如 restrained-indigo"
+        },
+        "accent_area_cap_percent": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "description": "单屏主强调色面积占比上限（%），超出即违反 60-30-10 色彩面积配额"
+        },
+        "elevation_strategy": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60,
+          "description": "层次表达策略，如 1px-border-first、soft-shadow-first"
+        },
+        "radius_scale": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60,
+          "description": "圆角刻度策略，如 moderate-6px"
+        },
+        "typography_base_px": {
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 24,
+          "description": "正文排版基数（px），必须与 4px 模数网格对齐"
+        },
+        "tabular_nums_required": {
+          "type": "boolean",
+          "description": "金额、ID 与表格数字是否强制启用等宽数字（tabular-nums）"
+        }
+      }
+    },
+    "negative_rules": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 50,
+      "description": "可审计的负向禁令（真实不做清单），Gate 0 硬性要求 ≥ 3 条；每条必须写明“禁止什么”，不得是“追求高品质”这类不可审计表述",
+      "items": {
+        "type": "string",
+        "minLength": 8,
+        "maxLength": 300
+      }
+    },
+    "status": {
+      "type": "string",
+      "enum": ["draft", "candidate", "frozen", "exception", "deprecated", "archived"],
+      "description": "工件六态生命周期状态：草稿/候选/冻结/例外/废弃/归档；仅 frozen 可供下游消费"
+    },
+    "evidence_level": {
+      "type": "string",
+      "enum": ["L-Complete", "E-Complete"],
+      "description": "证据等级：L-Complete = 逻辑与工程闭合，E-Complete = 实证与经验闭合；不得手工拔高"
+    }
+  }
+}

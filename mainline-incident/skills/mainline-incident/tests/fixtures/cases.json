@@ -1,0 +1,30 @@
+{
+  "cases": [
+    {
+      "name": "stable_culprit_in_window",
+      "lastGreenSha": "sha0",
+      "failedMainSha": "sha2",
+      "orderedShas": ["sha0", "sha1", "sha2"],
+      "observations": [
+        { "sha": "sha0", "result": "pass" },
+        { "sha": "sha1", "result": "fail" },
+        { "sha": "sha2", "result": "fail" }
+      ],
+      "expectedCulpritSha": "sha1",
+      "expectedConfidence": "confirmed"
+    },
+    {
+      "name": "flaky_bisect_inconclusive",
+      "lastGreenSha": "sha0",
+      "failedMainSha": "sha2",
+      "orderedShas": ["sha0", "sha1", "sha2"],
+      "observations": [
+        { "sha": "sha0", "result": "pass" },
+        { "sha": "sha1", "result": "flaky" },
+        { "sha": "sha2", "result": "fail" }
+      ],
+      "expectedCulpritSha": null,
+      "expectedConfidence": "inconclusive"
+    }
+  ]
+}

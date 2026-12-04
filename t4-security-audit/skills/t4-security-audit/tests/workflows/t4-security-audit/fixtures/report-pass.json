@@ -1,0 +1,132 @@
+{
+  "schema_version": "1.0",
+  "audit_key": "acme/repo#42@0123456789abcdef0123456789abcdef01234567",
+  "pr_number": 42,
+  "commit_sha": "0123456789abcdef0123456789abcdef01234567",
+  "difficulty_tier": "T4",
+  "risk_tags": ["security_auth", "payment_money", "data_migration", "breaking_api"],
+  "remediation_round": 0,
+  "checks": [
+    {
+      "risk_tag": "security_auth",
+      "check_id": "auth.route_guard",
+      "status": "PASS",
+      "severity": "INFO",
+      "summary": "所有变更路由均显式挂载鉴权中间件",
+      "evidence": [{ "path": "internal/agentauth/working.go", "line_start": 1 }],
+      "rationale": "路由注册路径可见统一鉴权包装"
+    },
+    {
+      "risk_tag": "security_auth",
+      "check_id": "auth.object_authz",
+      "status": "PASS",
+      "severity": "INFO",
+      "summary": "对象访问校验租户与归属",
+      "evidence": [{ "path": "internal/agentauth/activation.go", "line_start": 1 }],
+      "rationale": "对象加载路径包含归属校验"
+    },
+    {
+      "risk_tag": "security_auth",
+      "check_id": "auth.secrets",
+      "status": "PASS",
+      "severity": "INFO",
+      "summary": "未发现硬编码秘密或敏感日志",
+      "evidence": [{ "path": "internal/agentauth/working.go", "line_start": 1 }],
+      "rationale": "变更 diff 与相关配置未包含秘密值"
+    },
+    {
+      "risk_tag": "security_auth",
+      "check_id": "auth.denial_tests",
+      "status": "PASS",
+      "severity": "INFO",
+      "summary": "401/403 黑盒用例存在",
+      "evidence": [{ "path": "internal/agentauth/blocked_test.go", "line_start": 1 }],
+      "rationale": "测试文件覆盖拒绝路径"
+    },
+    {
+      "risk_tag": "payment_money",
+      "check_id": "money.precision",
+      "status": "PASS",
+      "severity": "INFO",
+      "summary": "金额使用整数分",
+      "evidence": [{ "path": "internal/migration/templates.go", "line_start": 1 }],
+      "rationale": "fixture 证据路径用于确定性校验"
+    },
+    {
+      "risk_tag": "payment_money",
+      "check_id": "money.idempotency",
+      "status": "PASS",
+      "severity": "INFO",
+      "summary": "扣款接口具备幂等键",
+      "evidence": [{ "path": "internal/migration/templates.go", "line_start": 1 }],
+      "rationale": "fixture 证据路径用于确定性校验"
+    },
+    {
+      "risk_tag": "payment_money",
+      "check_id": "money.atomicity",
+      "status": "PASS",
+      "severity": "INFO",
+      "summary": "流水与状态变更处于同一事务",
+      "evidence": [{ "path": "internal/migration/templates.go", "line_start": 1 }],
+      "rationale": "fixture 证据路径用于确定性校验"
+    },
+    {
+      "risk_tag": "data_migration",
+      "check_id": "migration.timestamp",
+      "status": "PASS",
+      "severity": "INFO",
+      "summary": "迁移使用时间戳前缀",
+      "evidence": [{ "path": "internal/migration/templates.go", "line_start": 1 }],
+      "rationale": "迁移模板约定时间戳命名"
+    },
+    {
+      "risk_tag": "data_migration",
+      "check_id": "migration.expand_contract",
+      "status": "PASS",
+      "severity": "INFO",
+      "summary": "破坏性变更遵循 Expand-and-Contract",
+      "evidence": [{ "path": "internal/migration/templates.go", "line_start": 1 }],
+      "rationale": "模板包含兼容扩展阶段"
+    },
+    {
+      "risk_tag": "data_migration",
+      "check_id": "migration.lock_rollback",
+      "status": "PASS",
+      "severity": "INFO",
+      "summary": "提供回滚与锁风险说明",
+      "evidence": [{ "path": "internal/migration/templates_test.go", "line_start": 1 }],
+      "rationale": "测试覆盖迁移模板"
+    },
+    {
+      "risk_tag": "breaking_api",
+      "check_id": "api.compatibility",
+      "status": "PASS",
+      "severity": "INFO",
+      "summary": "无未声明破坏性变更",
+      "evidence": [{ "path": "internal/agentauth/working.go", "line_start": 1 }],
+      "rationale": "变更保持兼容签名"
+    },
+    {
+      "risk_tag": "breaking_api",
+      "check_id": "api.versioning",
+      "status": "PASS",
+      "severity": "INFO",
+      "summary": "版本与弃用契约一致",
+      "evidence": [{ "path": "internal/agentauth/working.go", "line_start": 1 }],
+      "rationale": "fixture 证据路径用于确定性校验"
+    },
+    {
+      "risk_tag": "breaking_api",
+      "check_id": "api.consumer_impact",
+      "status": "PASS",
+      "severity": "INFO",
+      "summary": "消费方影响与升级窗口已列明",
+      "evidence": [{ "path": "internal/agentauth/activation.go", "line_start": 1 }],
+      "rationale": "fixture 证据路径用于确定性校验"
+    }
+  ],
+  "blockers": [],
+  "conclusion": "PASS",
+  "human_approval_required": true,
+  "automated_merge": false
+}

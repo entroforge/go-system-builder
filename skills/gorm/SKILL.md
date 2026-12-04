@@ -1,42 +1,29 @@
 ---
 name: gorm
-description: Use when GORM models, queries, associations, transactions, migrations, or persistence behavior change
+description: Use when GORM models, queries, associations, transactions, or persistence behavior change
 category: best-practice
-version: 0.3.0
+version: 1.0.0
 ---
 # GORM
-## Authority
-Quality guidance only. Data contracts and migration policy remain authoritative in the locked design and `docs/control/agent-protocol.md`.
-## Applicability
-Apply to GORM models, queries, associations, transactions, hooks, migrations, or persistence performance.
-## Required Inputs
-Read schema and migration design, query intent, transaction boundary, indexes, and data-retention constraints.
-## Quality Criteria
-Make query scope explicit, bound transactions, avoid accidental writes and N+1 behavior, preserve integrity, and verify migration paths.
-## Outputs
-One persistence-safe implementation or scoped GORM review conclusion.
-## N/A Criteria
-N/A when no GORM-managed model, query, or migration changes.
-## Stop Conditions
-Resolve query bounds and transaction mechanisms within the assigned model and contracts. Use isolated data for reversible diagnostics. Report a missing semantic decision, unavailable authoritative source or unauthorized destructive migration to Main; do not invent business consistency rules.
-## Non-Goals
-Do not infer schema compatibility without the database-change practice.
 
-## Operating Procedure
-1. Start from the data-model/migration contract: keys, tenancy, constraints, query cardinality, and consistency boundary.
-2. Compose scoped queries with context and server-side predicates before user filters. Select/preload only declared data and bound every list result.
-3. Use `db.Transaction` for atomic domain changes; use the supplied `tx` for every operation inside it and define retry/idempotency around external side effects.
-4. Inspect generated SQL/query count and test rollback, not-found, conflict, soft-delete, and migration paths.
+Technical reference for GORM persistence. Schema and migration rules remain authoritative in `docs_anchors` and `skills/database-change/SKILL.md`.
 
-## Evidence Checklist
-- Query predicate, index/cardinality expectation, and generated-SQL or query-count review for hot/list paths.
-- Transaction boundary and rollback test for each multi-write invariant.
-- Migration/`AutoMigrate` decision, forward/backward compatibility, and database-change evidence.
+## Core Rules
+1. **Context & Scoped Queries**: Always pass `ctx` via `db.WithContext(ctx)`. Apply server-side tenant/ownership predicates before any user-supplied filters, and bound every list query with explicit `Order` + `Limit`.
+2. **Strict Transaction Handle (`tx`)**: Wrap multi-write invariants in `db.Transaction(func(tx *gorm.DB) error { ... })` and use `tx` (never the outer `db`) for every statement inside the closure.
+3. **Explicit Field Updates & Optimistic Locking**: Avoid accidental zero-value overwrites or mass-assignment from request structs; use explicit `Select(...)` / map updates and check `RowsAffected` for optimistic-lock (`version`) conflicts.
+4. **No Accidental N+1 or Uncontrolled `AutoMigrate`**: Select or `Preload` only required columns/associations; never rely on `AutoMigrate` for destructive schema changes (use timestamped SQL migrations per `database-change`).
 
 ## Common Failure Modes
-- A transaction starts on `tx` but later writes accidentally use `db`.
-- Authorization/tenant filtering is optional or applied after pagination.
-- Association preload introduces N+1 work or a list query has no explicit bound/order.
+- Opening `db.Transaction(func(tx *gorm.DB) ...)` but accidentally calling `r.db` on one of the inner writes.
+- Applying tenant/permission filtering after pagination or omitting `RowsAffected == 0` checks on `UPDATE ... WHERE version = ?`.
+- Passing raw structs to `Updates(...)`, silently skipping zero values (`false`, `0`, `""`).
+- Unbounded `Find(&list)` or eager `Preload` loops causing N+1 queries.
+
+## Verification Checklist
+- Multi-write operations are atomic under `tx` and rollback cleanly on error.
+- List queries enforce tenant scoping, deterministic ordering, and max page size.
+- Optimistic-lock updates detect `RowsAffected == 0` and map to `409 Conflict`.
 
 ## Primary Sources
 - [GORM transactions](https://gorm.io/docs/transactions.html)

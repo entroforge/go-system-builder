@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentic-admin-spec.local/schemas/readiness-decision.schema.json",
+  "title": "Two-Stage Readiness Decision Contract",
+  "description": "由阶段一确定性计算派生、阶段二独立 Readiness Verifier 签发的准入决策契约",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "workflow_version",
+    "module_id",
+    "change_class",
+    "consumed_manifests",
+    "prerequisite_workflows",
+    "covered_concerns",
+    "calculation_rule_version",
+    "verifier_assignment",
+    "blockers",
+    "status",
+    "supersedes",
+    "change_request_id"
+  ],
+  "properties": {
+    "schema_version": { "type": "string", "minLength": 1 },
+    "workflow_version": { "type": "string", "minLength": 1 },
+    "module_id": { "type": "string", "minLength": 2 },
+    "change_class": { "type": "string", "enum": ["A", "B", "C"] },
+    "consumed_manifests": {
+      "type": "object",
+      "properties": {
+        "program_manifest_version": { "type": ["string", "null"] },
+        "design_manifest_version": { "type": ["string", "null"] },
+        "change_brief_id": { "type": ["string", "null"] }
+      }
+    },
+    "prerequisite_workflows": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["workflow", "status"],
+        "properties": {
+          "workflow": { "type": "string", "minLength": 1 },
+          "status": { "type": "string", "enum": ["completed", "not_applicable", "missing", "stale"] }
+        }
+      }
+    },
+    "covered_concerns": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["concern", "evidence_paths"],
+        "properties": {
+          "concern": { "type": "string", "pattern": "^S([0-9]|10|11)$" },
+          "evidence_paths": { "type": "array", "minItems": 1, "items": { "type": "string" } }
+        }
+      }
+    },
+    "calculation_rule_version": { "type": "string", "minLength": 1 },
+    "verifier_assignment": {
+      "type": "string",
+      "minLength": 1,
+      "description": "独立 Readiness Verifier 的 Assignment ID，严禁与设计作者相同"
+    },
+    "blockers": { "type": "array", "items": { "type": "string" } },
+    "status": {
+      "type": "string",
+      "enum": ["ready", "not_ready", "blocked", "stale", "superseded"]
+    },
+    "supersedes": { "type": ["string", "null"] },
+    "change_request_id": { "type": ["string", "null"] }
+  }
+}

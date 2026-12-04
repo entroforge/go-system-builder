@@ -1,0 +1,18 @@
+[
+  {
+    "id": "FIND-DEMO-001",
+    "stage": "S7",
+    "classification": "implementation_defect",
+    "summary": "The implemented retry path drops the final error context.",
+    "evidence": ["docs/reports/review/FIND-DEMO-001.md"],
+    "impactedAreas": ["contract"]
+  },
+  {
+    "id": "FIND-DEMO-002",
+    "stage": "S7",
+    "classification": "program_defect",
+    "summary": "The shared component API cannot represent the required cancellation state.",
+    "evidence": ["docs/reports/review/FIND-DEMO-002.md"],
+    "impactedAreas": ["architecture", "contract", "task"]
+  }
+]

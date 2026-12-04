@@ -1,0 +1,31 @@
+{
+  "repository": "acme/repo",
+  "pr": {
+    "number": 42,
+    "commit_sha": "0123456789abcdef0123456789abcdef01234567",
+    "base": "main",
+    "head": "feat/07-auth-hardening",
+    "title": "Harden workspace authorization",
+    "body": "Adds authentication and migration safeguards."
+  },
+  "issue": {
+    "number": 7,
+    "plan_key": "07-auth-hardening",
+    "branch": "feat/07-auth-hardening",
+    "difficulty_tier": "T4",
+    "risk_tags": ["security_auth", "payment_money", "data_migration", "breaking_api"],
+    "docs_anchors": ["docs/01-foundation/shared-contracts/http-api.md"],
+    "required_acs": ["AC-1", "AC-2"],
+    "repro_command": "python3 -m unittest tests.auth",
+    "write_paths": ["internal/agentauth/", "internal/migration/"]
+  },
+  "ci": {
+    "required_checks": [
+      { "name": "ci-1", "status": "success" }
+    ]
+  },
+  "diff": {
+    "diff_path": "tests/workflows/t4-security-audit/fixtures/pr.diff"
+  },
+  "remediation_round": 0
+}

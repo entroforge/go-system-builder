@@ -1,0 +1,28 @@
+{
+  "repository": "acme/repo",
+  "pr": {
+    "number": 43,
+    "commit_sha": "1123456789abcdef0123456789abcdef01234567",
+    "base": "main",
+    "head": "feature/regular-slice",
+    "title": "Regular slice",
+    "body": "No high-risk change."
+  },
+  "issue": {
+    "number": 8,
+    "plan_key": "08-regular-slice",
+    "difficulty_tier": "T3",
+    "risk_tags": ["state_machine"],
+    "docs_anchors": [],
+    "write_paths": ["internal/regular/"]
+  },
+  "ci": {
+    "required_checks": [
+      { "name": "ci-1", "status": "success" }
+    ]
+  },
+  "diff": {
+    "diff_path": "tests/workflows/t4-security-audit/fixtures/pr.diff"
+  },
+  "remediation_round": 0
+}

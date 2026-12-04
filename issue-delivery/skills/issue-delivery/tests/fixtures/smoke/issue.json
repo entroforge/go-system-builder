@@ -1,0 +1,29 @@
+{
+  "number": 101,
+  "issue_ref": "#101",
+  "plan_key": "CAT-01",
+  "claim_ref": "external-claim-001",
+  "title": "商品上架库存校验",
+  "body": "## 1. 任务目标与切片边界\n实现商品上架库存校验。\n\n## 2. 权威设计锚点（单一事实源，禁止猜测）\n- `docs/SPEC.md#publish-product`\n\n## 3. 代码边界（`write_paths` 与禁止区）\n- **允许写入**：`internal/catalog/`\n- **禁止修改**：`docs/` 锁定设计正文与其他子系统目录\n\n## 4. 依赖与关联\n- **前置阻塞**：无\n- **关联参考**：无\n\n## 5. 可机验验收标准与绑定验证命令\n- [ ] `[unit]` AC-1：库存为 0 时拒绝上架\n  - 验证命令：`python3 -c \"print('acceptance ok')\"`",
+  "envelope": {
+    "plan_key": "CAT-01",
+    "plan_version": "1.0.0",
+    "subsystem_id": "catalog",
+    "slice_type": "vertical_slice",
+    "difficulty_tier": "T2",
+    "estimated_scope": "S",
+    "risk_tags": ["state_machine"],
+    "required_blocks": ["worktree_build", "fast_check", "strong_check"],
+    "human_gates": [],
+    "write_paths": ["internal/catalog/"],
+    "docs_anchors": ["docs/SPEC.md#publish-product"],
+    "acceptance_criteria": [
+      {
+        "id": "AC-1",
+        "description": "库存为 0 时拒绝上架",
+        "verify_type": "unit",
+        "command": "python3 -c \"print('acceptance ok')\""
+      }
+    ]
+  }
+}

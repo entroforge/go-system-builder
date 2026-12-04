@@ -1,0 +1,22 @@
+{
+  "schema_version": "1.0",
+  "event_id": "evt-t4-reject-001",
+  "trigger": "t4_reject",
+  "pr_number": 201,
+  "issue": {
+    "issue_number": 101,
+    "plan_key": "DEMO-01",
+    "branch": "feat/DEMO-01-pr-remediation",
+    "write_paths": ["src/demo/", "migrations/"],
+    "docs_anchors": ["docs/demo/SPEC.md#api-contract"],
+    "required_acs": ["AC-1", "AC-2"]
+  },
+  "repro_argv": ["python3", "-m", "unittest", "tests.api.demo"],
+  "t4": {
+    "verdict": "reject",
+    "report_path": ".artifacts/DEMO-01/t4-audit/report.md",
+    "findings": ["资金路径缺少幂等键冲突处理"]
+  },
+  "cumulative_rounds": 0,
+  "same_failure_rounds": 0
+}
