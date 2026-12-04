@@ -206,8 +206,27 @@ export function isTerminal(state: DeliveryState): boolean {
   );
 }
 
-export function deliveryBranch(planKey: string): string {
-  return `feat/${planKey.toLowerCase()}-delivery`;
+export function extractIssueNumber(issueRef: string): string {
+  const trimmed = (issueRef || "").trim();
+  const direct = trimmed.match(/^#?([1-9][0-9]*)$/);
+  if (direct) return direct[1];
+  const urlMatch = trimmed.match(/\/(?:issues|work_items)\/([1-9][0-9]*)(?:$|[/?#])/i);
+  return urlMatch ? urlMatch[1] : "";
+}
+
+export function deliveryBranch(
+  planKey: string,
+  issueRef = "",
+  changeType: "feat" | "fix" | "refactor" | "docs" | "chore" = "feat",
+  slug = "delivery",
+): string {
+  const scope = planKey.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  const cleanSlug = slug.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "delivery";
+  const issueNum = extractIssueNumber(issueRef);
+  const prefix = issueNum ? `${changeType}/i${issueNum}-${scope}-` : `${changeType}/${scope}-`;
+  const maxSlug = Math.max(1, Math.min(32, 64 - prefix.length));
+  const boundedSlug = cleanSlug.slice(0, maxSlug).replace(/-+$/g, "") || "slice";
+  return `${prefix}${boundedSlug}`;
 }
 
 export function dcrArtifactPath(artifactsDir: string): string {
@@ -363,8 +382,8 @@ export function transition(state: DeliveryState, event: DeliveryEvent): Delivery
           };
       }
     case "design_conflict":
-      if (state.phase !== "test" && state.phase !== "investigate") {
-        throw new Error("design_conflict 仅允许在 test 或 investigate 阶段");
+      if (state.phase !== "build" && state.phase !== "test" && state.phase !== "investigate") {
+        throw new Error("design_conflict 仅允许在 build、test 或 investigate 阶段");
       }
       return { ...state, phase: "done", status: "blocked::design", reason: event.reason };
     case "human_redline":

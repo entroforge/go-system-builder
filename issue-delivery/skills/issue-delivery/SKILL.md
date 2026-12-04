@@ -41,11 +41,12 @@ python3 skills/issue-delivery/scripts/install.py --target /absolute/path/to/proj
 | 资产 | 目标路径 |
 | --- | --- |
 | 本 Skill | `<target>/.agents/skills/issue-delivery/` |
+| 第二层工作流协作 Skill | `<target>/.agents/skills/issue-delivery-git-collaboration/`（随 `issue-delivery` 共装与升级） |
 | ZCode 工作流 | `<target>/.zcode/workflows/issue-delivery.dwf.ts` |
 | 共享 Python 工具 | `<skillRoot>/tools/json_schema.py`、`<skillRoot>/tools/validate_test_suite.py` |
-| 治理 Skill | `<skillsRoot>/blackbox-test-governance/`、`<skillsRoot>/slice-implementation/`、`<skillsRoot>/readonly-root-cause-investigation/` |
+| 第一层全局治理 Skill | `<skillsRoot>/blackbox-test-governance/`、`slice-implementation/`、`readonly-root-cause-investigation/`、`git-branch-governance/`、`issue-forge-cli/` |
 
-`--force` 只替换 `issue-delivery`。三个 sibling 治理 Skill 已存在时一律保留，即使同时传入 `--force`。安装器不读取或修改目标项目 `AGENTS.md`；公共规则由工作流显式注入。
+`--force` 同步替换 `issue-delivery` 与其专属的 `issue-delivery-git-collaboration`。第一层全局治理 Skill 已存在时一律保留，即使同时传入 `--force`。安装器不读取或修改目标项目 `AGENTS.md`；公共规则由工作流显式注入。
 
 ## 资产地图
 
@@ -93,18 +94,18 @@ Evidence Pack 的唯一权威 Schema 位于 `<skillsRoot>/blackbox-test-governan
 
 | 阶段 | 主体 | 出口 |
 | --- | --- | --- |
-| Phase 0 | 工作流脚本 | claim 归属校验通过，槽位、迁移与健康探针就绪 |
+| Phase 0 | 工作流脚本 | claim 归属校验通过，合规分支、槽位、迁移与健康探针就绪 |
 | Phase 1 | Builder | `write_paths`、迁移与静态底线通过 |
-| Phase 2 | Tester | 六项测试治理门禁与局部真实黑盒通过 |
-| Phase 3 | Investigator | Repair Contract、DCR 或 `blocked` |
-| Phase 4 | 工作流脚本 | 唯一 PR/MR 创建成功，槽位释放，返回 `pr_opened` |
+| Phase 2 | Tester | 8 轮零文件负反馈内 L1/L2 局部真实黑盒与 L3 六项测试治理门禁通过 |
+| Phase 3 | Investigator | 停滞/震荡熔断后内存返回四类 `InvestigationRelay`（`code_defect` / `test_defect` / `design_conflict` / `environment_blocker`） |
+| Phase 4 | 工作流脚本 | 唯一 PR/MR 创建成功（带 `Closes #<id>`），槽位释放，返回 `pr_opened` |
 
-Builder 只写 Issue envelope 的 `write_paths`；Tester 对业务只读，只写 `tests/` 与允许的 artifact；Investigator 对业务代码、测试和 docs 零写入，只写 gitignored `.artifacts/` 或仓库外 artifact。
+Builder 只写 Issue envelope 的 `write_paths`；Tester 对业务只读，只写 `tests/` 与允许的 artifact；Investigator 对业务代码、测试和 docs 零写入，仅 `design_conflict` 时写 DCR 到 gitignored `.artifacts/`。
 
 ## 产出边界
 
-- 业务交付落在隔离 Worktree 和 `feat/<plan_key>-delivery` 分支，始终保持 `1 Issue = 1 Branch = 1 PR`。
-- Evidence Pack、Repair Contract、DCR 草稿和回执只写 `.artifacts/<plan_key>/`；该目录未被 gitignore 时改用仓库外目录。
+- 业务交付落在隔离 Worktree 和合规分支 `<type>/i<issue_id>-<scope>-<slug>`（无数字 Issue 号时回退 `feat/<scope>-delivery`），始终保持 `1 Issue = 1 Branch = 1 PR`。
+- 8 轮负反馈期间 `TestFailureRelay` 与 `InvestigationRelay` 内存直连流转；仅 Playwright 二进制产物、DCR 草稿、`test-diff-justification.md` 和回执写 `.artifacts/<plan_key>/`。
 - `.artifacts/`、`.zcode/` 和安装 staging 不得进入业务 PR diff。
 - 终状态仅为 `pr_opened`、`wait_human`、`blocked` 或 `blocked::design`；WF-E1 绝不执行 merge。
 - 任一确定性门禁返回 `exit 2` 且 stdout 为 JSON 红线时，立即停止自动重试，转 `wait_human` 并保留 Worktree。

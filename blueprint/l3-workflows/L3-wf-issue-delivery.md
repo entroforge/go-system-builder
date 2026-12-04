@@ -20,22 +20,22 @@
 
 | 维度 | 具体内容 |
 | --- | --- |
-| **触发事件** | 从 `ready_frontier`（全部 `depends_on` 已关闭且无 `in-progress`/`blocked` 锁）原子领取单条标准 Issue |
-| **前置输入** | 1. 托管平台标准 Issue：5 区块精简正文 + 隐藏 `<!-- issue-envelope -->`（`plan_key`、`subsystem_id`、`difficulty_tier`、`risk_tags`、`human_gates`、`write_paths`）<br>2. 仓库权威资产：`ASSETS.md` 指向的 `docs_anchors`、`tests/FLOWS.md`、`tests/TAGS.md`、`tests/fixtures/` |
-| **正式产出** | 1. 严格限定在 `write_paths` 内的业务代码与时间戳前缀迁移提交（通过静态底线）<br>2. `tests/` 下语义化黑盒用例、向后兼容的 `tests/fixtures/` 与同步登记的 `tests/FLOWS.md`<br>3. 推送至托管平台的唯一 PR/MR（分支 `feat/<plan_key>-<slug>`，严守 `1 Issue = 1 Branch = 1 PR`）<br>4. 清理释放本地 `SLOT_ID` 槽位并返回 `pr_opened`（触发平台原生 CI-1） |
+| **触发事件** | 上游将标准 Issue Assign 给交付 Bot 并挂 `wf::ready`（全部 `depends_on` 已 `closed`），消费者按 `issue-delivery-git-collaboration` 4 步认领切标 `wf::in-progress` 后启动单次交付 |
+| **前置输入** | 1. 托管平台标准 Issue：5 区块精简正文 + 隐藏 `<!-- issue-envelope -->` + 四维正交标签（`wf::*` / `type::*` / `sub::*` / `risk::*`）<br>2. 仓库权威资产：`ASSETS.md` 指向的 `docs_anchors`、`tests/FLOWS.md`、`tests/TAGS.md`、`tests/fixtures/` |
+| **正式产出** | 1. 严格限定在 `write_paths` 内的业务代码与时间戳前缀迁移提交（通过静态底线）<br>2. `tests/` 下语义化黑盒用例、向后兼容的 `tests/fixtures/` 与同步登记的 `tests/FLOWS.md`<br>3. 推送至托管平台的唯一 PR/MR（分支 `<type>/i<issue_id>-<scope>-<slug>`，正文尾带 `Closes #<issue_id>`，严守 `1 Issue = 1 Branch = 1 PR`）<br>4. 清理释放本地 `SLOT_ID` 槽位、切标 `wf::in-review` 并返回 `pr_opened`（触发平台原生 CI-1） |
 | **明确不做（边界）** | 不长时等待远端 PR CI、Merge Queue 或人工 PR Approval；不私自修改 `docs/` 锁定设计正文；不直接合并主干 |
 
 ## 3. 阶段编排与状态机（Phase 0 – Phase 4）
 
 ```mermaid
 flowchart TB
-    P0["Phase 0: 领单与临时槽位启动<br/>原子打标 in-progress → 分配 SLOT_ID（Worktree/端口/DB）→ 核对 docs_anchors → 热环境就绪"]
+    P0["Phase 0: 领单与临时槽位启动<br/>核验 Bot 认领（wf::in-progress）→ 分配 SLOT_ID（Worktree/端口/DB）→ 核对 docs_anchors → 热环境就绪"]
     P1["Phase 1: 切片实现与静态底线<br/>builder·<plan_key> 常驻会话编码（静态自修 ≤ 2 轮/次）→ 热重载与健康探针"]
     P2["Phase 2: 局部黑盒验收与零文件直连<br/>tester·<plan_key> 常驻会话 → L1 定点复测 → L2 完整能力集 → L3 6 项治理门禁"]
     P3["Phase 3: 停滞/震荡触发只读根因调查<br/>全新 investigator·<plan_key>-rN 只读排查 → 内存返回四类裁决（code/test/design/env）"]
-    P4["Phase 4: 推送单一 PR 并释放本地槽位<br/>渲染 delivery-summary.md → git push → 创建唯一 PR → 回收 SLOT_ID（交棒 CI-1）"]
-    DCR["回流设计层（blocked::design）<br/>写入 DCR 变更包 → 停服释放端口（保留分支与证据）"]
-    BLK["人工介入（blocked）<br/>8 轮上限耗尽或 Investigator 后同根因 2 轮未解 → 停服释放端口，保留 Worktree 与轨迹"]
+    P4["Phase 4: 推送单一 PR 并释放本地槽位<br/>渲染 delivery-summary.md → 推送合规分支创建唯一 PR（Closes #<id>）→ 切标 wf::in-review → 回收 SLOT_ID"]
+    DCR["回流设计层（wf::blocked-design）<br/>写入 DCR 变更包 → 停服释放端口（保留分支与证据）"]
+    BLK["人工介入（wf::blocked / wf::wait-human）<br/>8 轮上限耗尽或 Investigator 后同根因 2 轮未解 → 停服释放端口，保留 Worktree 与轨迹"]
 
     P0 --> P1
     P1 -->|"静态底线 + 热环境健康通过"| P2
@@ -52,11 +52,11 @@ flowchart TB
 
 | 阶段 | 执行主体 | 核心动作 | 零 Token 确定性门禁（`world.run`） | 失败出口 |
 | --- | --- | --- | --- | --- |
-| **Phase 0<br>Preflight & Boot** | 工作流脚本 | 1. 核验 `depends_on` 均已关闭并原子打标 `in-progress`<br>2. 申请临时空闲槽位 `SLOT_ID`，创建 Worktree `../.worktrees/<plan_key>` 与分支 `feat/<plan_key>-<slug>`<br>3. 拉起隔离热环境并跑通迁移与健康探针 | 1. `docs_anchors` 文件与标题锚点存在性校验<br>2. 热环境 `/healthz` 与独立 DB 连通性探针 | 依赖未就绪、锚点缺失或槽位启动失败返回 `blocked` |
-| **Phase 1<br>Build & Static** | `builder·<plan_key>`<br>（挂载 `slice-implementation`） | 按 5 区块正文与 `docs_anchors` 编码；复修轮直收内存 `TestFailureRelay` 或 `InvestigationRelay`，必要时内联追问 Tester（≤ 2 次/轮），完成最小改动并热重载 | 1. `go build` / `tsc --noEmit`、`go vet` + Linter（单次上限 2 轮，不计入 8 轮黑盒预算）<br>2. `write_paths` Git diff 白名单校验（禁碰 `tests/` 与 `docs/`）<br>3. `migrations/` 时间戳前缀与热环境 `/healthz` 探针 | 静态门禁超 2 轮转 `blocked`；缺复用组件回流 [L3 UI 系统](L3-wf-ui-system.md) `iterate` |
+| **Phase 0<br>Preflight & Boot** | 工作流脚本 | 1. 核验前置依赖全关闭、认领归属与 `wf::in-progress` 状态<br>2. 申请临时空闲槽位 `SLOT_ID`，按 `git-branch-governance` 创建 Worktree `../.worktrees/i<issue_id>-<scope>` 与合规分支 `<type>/i<issue_id>-<scope>-<slug>`<br>3. 拉起隔离热环境并跑通迁移与健康探针 | 1. `docs_anchors` 文件与标题锚点存在性校验<br>2. 热环境 `/healthz` 与独立 DB 连通性探针 | 依赖未就绪、锚点缺失或槽位启动失败返回 `blocked` |
+| **Phase 1<br>Build & Static** | `builder·<plan_key>`<br>（挂载 `slice-implementation` + 两层 Git/Issue Skill） | 按 5 区块正文与 `docs_anchors` 编码；复修轮直收内存 `TestFailureRelay` 或 `InvestigationRelay`，必要时内联追问 Tester（≤ 2 次/轮），完成最小改动并热重载 | 1. `go build` / `tsc --noEmit`、`go vet` + Linter（单次上限 2 轮，不计入 8 轮黑盒预算）<br>2. `write_paths` Git diff 白名单校验（禁碰 `tests/` 与 `docs/`）<br>3. `migrations/` 时间戳前缀与热环境 `/healthz` 探针 | 静态门禁超 2 轮转 `blocked`；缺复用组件回流 [L3 UI 系统](L3-wf-ui-system.md) `iterate` |
 | **Phase 2<br>Local Black-Box** | `tester·<plan_key>`<br>（挂载 `blackbox-test-governance`） | 1. 开工前按自描述目录树定位受影响能力文件，核对正反向用例并按需增删改<br>2. 复修轮先跑 **L1** 定点失败 `repro_command`，通过后再跑 **L2** 完整受影响能力集，最终由 **L3** 执行全套 6 项治理门禁 | 1. 局部黑盒测试命令返回码 `0`<br>2. `validate_test_suite.py` 全套 6 项检查（纯追加新 `test(...)` 自动放行；改旧断言须附归因） | **Fail-Fast**：内存直连 `TestFailureRelay` + 40–60 行真实日志给 Builder；触发同指纹连挂 2 轮、3 轮无进展或 A→B→A 震荡切入 Phase 3；全局满 **8 轮**转 `blocked` |
 | **Phase 3<br>Circuit Breaker** | `investigator·<plan_key>-r<N>`<br>（挂载 `readonly-root-cause-investigation`） | 触发前先过热环境健康预检；全新干净上下文通读 `TrajectoryLedger`、代码 diff 与 `docs_anchors`，内存返回结构化 `InvestigationRelay` | 只读沙盒校验（`git status --porcelain` 增量写入为零） | `code_defect` → Phase 1（调查后同根因连挂 2 轮转 `blocked`）；`test_defect` → 授权 Phase 2 修正业务断言；`design_conflict` → 写 DCR 标 `blocked::design`；`environment_blocker` → `blocked` |
-| **Phase 4<br>Push PR & Release** | 工作流脚本 | 1. 将 `TrajectoryLedger` 渲染为 `delivery-summary.md`<br>2. `git push -u origin feat/<plan_key>-<slug>` 并创建唯一 PR（附 AC 摘要与必要时的 `Test Diff Justification`）<br>3. 停服清理本地 `SLOT_ID` 端口/DB 与 Worktree，返回 `pr_opened` | PR URL 创建成功且本地槽位资源已完全释放 | 推送或建 PR 异常重试并输出结构化回执 |
+| **Phase 4<br>Push PR & Release** | 工作流脚本 | 1. 将 `TrajectoryLedger` 渲染为 `delivery-summary.md`<br>2. 推送合规分支 `<type>/i<issue_id>-<scope>-<slug>` 并创建唯一 PR（Conventional Commits 标题、正文带 `Closes #<issue_id>`、AC 摘要与必要的 `Test Diff Justification`）<br>3. 切标 `wf::in-review`、停服清理本地 `SLOT_ID` 端口/DB 与干净 Worktree，返回 `pr_opened` | PR URL 创建成功且本地槽位资源已完全释放 | 推送或建 PR 异常重试并输出结构化回执 |
 
 ## 4. 核心机制、数据契约与治理规范
 
@@ -141,13 +141,15 @@ tests/
 - **`validate_test_suite.py` 六项门禁**：① 禁工单号命名正则（`exit 1`）；② `FLOWS.md` 双向对齐（`exit 1`）；③ 三维标签与 `TAGS.md` 合法性（`exit 1`）；④ 角色写白名单校验（`exit 1`）；⑤ 删测/`.skip`/无归因改旧断言守门（`exit 2` 人工红线告警）；⑥ 单 Issue `AC-ID` 100% 覆盖核对（`exit 1`）。
 - **四大提速杠杆**：API 造数 + `storageState` 复用登录态；本地隔离热环境常驻；Fail-Fast 首错即停 + 内存直连结构化现场；PR CI 文件级多 Worker 与 `--shard=i/N` 分片。
 
-### 4.4 三大治理 Skill 强制挂载矩阵
+### 4.4 治理 Skill 强制挂载矩阵（执行三件套 + 两层 Git/Issue 治理）
 
-| Skill 名称 | 挂载角色 | 核心规范 | 配对确定性门禁 |
+| Skill 名称 | 层级 / 挂载角色 | 核心规范 | 配对确定性门禁 |
 | --- | --- | --- | --- |
-| **`slice-implementation`** | Builder | 消费 5 区块 Issue 与 `docs_anchors`、严守 `write_paths`、时间戳迁移与 Expand-and-Contract、可测试性契约、内存直连修复与内联澄清、DCR 识别 | 编译、`go vet`/`tsc`、Linter、`write_paths` diff 校验 |
-| **`blackbox-test-governance`** | E2E Tester | 自描述目录树摆放逻辑、`1 闭合能力 = 1 正反向内聚文件` 拆分判据、`e2e/api` 同名成对、开工前定位与持续维护范式、存量四道防越界、Fail-Fast 内存直连回传与防合谋铁律 | `validate_test_suite.py` 全套 6 项检查 |
-| **`readonly-root-cause-investigation`** | Investigator | 脱离 Builder 假设独立复核、`TrajectoryLedger` + diff + `docs_anchors` 三角比对、内存返回 `code_defect` / `test_defect` / `design_conflict` / `environment_blocker` 四类裁决 | 全只读沙盒（`git status` 零写入） |
+| **`slice-implementation`** | 第一层 / Builder | 消费 5 区块 Issue 与 `docs_anchors`、严守 `write_paths`、时间戳迁移与 Expand-and-Contract、可测试性契约、内存直连修复与内联澄清、DCR 识别 | 编译、`go vet`/`tsc`、Linter、`write_paths` diff 校验 |
+| **`blackbox-test-governance`** | 第一层 / E2E Tester | 自描述目录树摆放逻辑、`1 闭合能力 = 1 正反向内聚文件` 拆分判据、`e2e/api` 同名成对、开工前定位与持续维护范式、存量四道防越界、Fail-Fast 内存直连回传与防合谋铁律 | `validate_test_suite.py` 全套 6 项检查 |
+| **`readonly-root-cause-investigation`** | 第一层 / Investigator | 脱离 Builder 假设独立复核、`TrajectoryLedger` + diff + `docs_anchors` 三角比对、内存返回 `code_defect` / `test_defect` / `design_conflict` / `environment_blocker` 四类裁决 | 全只读沙盒（`git status` 零写入） |
+| **`git-branch-governance`** + **`issue-forge-cli`** | 第一层 / 全局公共 | 主干开发、四合一分支命名 `<type>/i<issue_id>-<scope>-<slug>`、四维正交标签与跨工作流状态所有权、原生 `gh`/`glab` 规范（零额外 CLI 包装壳） | 仓库 Branch Protection / CI 正则 / Scoped Labels |
+| **`issue-delivery-git-collaboration`** | 第二层 / WF-E1 专属 | Bot Assignee + `wf::ready` 4 步认领、3 条低噪里程碑评论、`/retry` 与 `/approve-test-diff` 唤醒、只交 `wf::in-review` 不代合 PR | `publish_pr.py`（禁 merge、1:1:1、`Closes #<id>`） |
 
 ## 5. 交付结果、质量预期与上下游交接
 

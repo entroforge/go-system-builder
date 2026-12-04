@@ -58,9 +58,11 @@ class WorkflowContractTest(unittest.TestCase):
         self.assertIn('"--artifacts-dir"', blocks[0])
 
     def test_branch_and_dcr_use_canonical_helpers(self) -> None:
-        self.assertIn("deliveryBranch(planKey)", self.source)
+        self.assertIn("deliveryBranch(planKey", self.source)
         self.assertIn("dcrArtifactPath(artifactsDir)", self.source)
         self.assertNotIn("`feat/${planKey}", self.source)
+        self.assertIn("git-branch-governance/SKILL.md", self.source)
+        self.assertIn("issue-delivery-git-collaboration/SKILL.md", self.source)
 
     def test_exit_2_is_terminal_wait_human(self) -> None:
         self.assertIn("governance.exitCode === 2", self.source)

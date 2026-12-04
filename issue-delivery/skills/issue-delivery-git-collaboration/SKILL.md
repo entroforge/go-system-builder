@@ -25,9 +25,9 @@ version: 1.0.0
    - **主通道**：Webhook / Actions 监听 `issues`（`assigned` / `labeled`）与 `comment`（人工 `/retry`、`/approve-test-diff`）事件即时投递；
    - **兜底通道**：消费者启动或有空闲 `SLOT_ID` 时，执行一次只读队列扫描（`assignee=@me` + `label=wf::ready`），自动补领因网络抖动漏掉的工单。
 
-## 2. 4 步防重入原子认领协议（取代仓外 `claim-receipt.json`）
+## 2. 4 步防重入原子认领协议（Issue 总线即远端唯一真相）
 
-消费者拿到候选 Issue `#<id>` 后，按以下固定顺序完成认领，**不再依赖仓外 `claim-receipt.json` 文件**：
+消费者拿到候选 Issue `#<id>` 后，按以下固定顺序完成远端认领（**不在 Issue 之外另建影子任务数据库**；仅在唤起本地 Phase 0 `load_issue.py` 时生成一份一次性内存/临时 `claimReceipt` 传递 `issue_ref`、`plan_key`、`claimed_by` 做零信任核验）：
 
 1. **实时核验归属与状态**：通过 `gh issue view` / `glab issue view` 核对 `state == open`、`assignees` 包含当前 Bot、标签含 `wf::ready` 且**不含** `wf::in-progress`。
 2. **核验前置依赖全关闭**：检查 Issue 依赖清单（或 GitLab `blocked_by`）中全部前置 `#<dep>` 均为 `closed`；任一未关则跳过，保持 `wf::ready`。

@@ -14,17 +14,22 @@
 │   ├── json_schema.py
 │   └── validate_test_suite.py
 ├── skills/
-│   ├── issue-delivery/
-│   │   ├── SKILL.md
-│   │   ├── references/{agents-md.md,personas/,blueprint/}
-│   │   ├── schemas/
-│   │   ├── scripts/{install.py,test_install.py,...}
-│   │   └── tools/workflow-kit/{build.py,core.ts,core.test.ts,body.ts,verify.sh}
 │   ├── blackbox-test-governance/
 │   ├── slice-implementation/
-│   └── readonly-root-cause-investigation/
-└── workflows/
-    └── issue-delivery.dwf.ts          # 源布局构建产物
+│   ├── readonly-root-cause-investigation/
+│   ├── git-branch-governance/
+│   └── issue-forge-cli/
+└── issue-delivery/
+    ├── skills/
+    │   ├── issue-delivery/
+    │   │   ├── SKILL.md
+    │   │   ├── references/{agents-md.md,personas/,blueprint/}
+    │   │   ├── schemas/
+    │   │   ├── scripts/{install.py,test_install.py,...}
+    │   │   └── tools/workflow-kit/{build.py,issue-delivery-core.ts,issue-delivery.body.ts,verify.sh}
+    │   └── issue-delivery-git-collaboration/
+    └── workflows/
+        └── issue-delivery.dwf.ts      # 源布局构建产物
 ```
 
 安装后的目标项目布局：
@@ -41,9 +46,12 @@
 │   │       ├── json_schema.py
 │   │       ├── validate_test_suite.py
 │   │       └── workflow-kit/
+│   ├── issue-delivery-git-collaboration/  # 随 issue-delivery 共装
 │   ├── blackbox-test-governance/
 │   ├── slice-implementation/
-│   └── readonly-root-cause-investigation/
+│   ├── readonly-root-cause-investigation/
+│   ├── git-branch-governance/
+│   └── issue-forge-cli/
 └── .zcode/
     └── workflows/issue-delivery.dwf.ts
 ```
@@ -67,9 +75,9 @@ python3 skills/issue-delivery/scripts/install.py \
 安装器执行以下步骤：
 
 1. 校验目标不是资源仓库或 Skill 包自身；
-2. 在目标目录内创建临时 staging，复制完整 `issue-delivery` 包；
+2. 在目标目录内创建临时 staging，复制完整 `issue-delivery` 与其第二层协作 Skill `issue-delivery-git-collaboration`；
 3. 把资源仓库根 `tools/json_schema.py` 与 `tools/validate_test_suite.py` 复制到安装 Skill 的 `tools/`；
-4. 确保三个 sibling 治理 Skill 存在；缺失时从资源仓复制，已存在时默认且始终不覆盖；
+4. 确保五个第一层全局治理 Skill（执行三件套 + `git-branch-governance` + `issue-forge-cli`）存在；缺失时从资源仓复制，已存在时默认且始终不覆盖；
 5. 调用包内 `tools/workflow-kit/build.py --output <target>/.zcode/workflows/issue-delivery.dwf.ts`；
 6. 提交 staging；任一步失败时恢复旧 Skill、旧工作流和旧 `.gitignore`，清理 staging 与本次创建的空目录。
 

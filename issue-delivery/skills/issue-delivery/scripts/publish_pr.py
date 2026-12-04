@@ -267,7 +267,14 @@ def render_pr_body(
         lines.append("")
 
     if issue and issue.get("issue_ref"):
-        lines.append(f"来源 Issue: {issue.get('issue_ref')}（claim_ref: {issue.get('claim_ref', '')}）")
+        issue_ref_str = str(issue.get("issue_ref"))
+        lines.append(f"来源 Issue: {issue_ref_str}（claim_ref: {issue.get('claim_ref', '')}）")
+        num_match = re.search(r"(?:#|/(?:issues|work_items)/)([1-9][0-9]*)(?:$|[/?#\s])", issue_ref_str)
+        if not num_match and re.fullmatch(r"[1-9][0-9]*", issue_ref_str.strip()):
+            num_match = re.fullmatch(r"([1-9][0-9]*)", issue_ref_str.strip())
+        if num_match:
+            lines.append("")
+            lines.append(f"Closes #{num_match.group(1)}")
         lines.append("")
     return "\n".join(lines).rstrip() + "\n"
 
@@ -370,7 +377,12 @@ def publish_pr(
 
     justification = _load_justification(plan_dir)
 
-    pr_title = title or issue_info.get("title") or f"[{plan_key}] {envelope.get('subsystem_id', '')} 切片交付".strip()
+    issue_num_match = re.search(r"(?:#|/(?:issues|work_items)/)([1-9][0-9]*)(?:$|[/?#\s])", result["issue_ref"])
+    if not issue_num_match and re.fullmatch(r"[1-9][0-9]*", result["issue_ref"].strip()):
+        issue_num_match = re.fullmatch(r"([1-9][0-9]*)", result["issue_ref"].strip())
+    issue_suffix = f" (#{issue_num_match.group(1)})" if issue_num_match else ""
+    default_summary = f"{envelope.get('subsystem_id', 'core')} slice delivery".strip()
+    pr_title = title or issue_info.get("title") or f"feat({plan_key.lower()}): {default_summary}{issue_suffix}"
     body = render_pr_body(plan_key, envelope, issue_info or None, justification)
 
     # ---- smoke / mock 平台：禁止 push 与任何远端写操作 ----

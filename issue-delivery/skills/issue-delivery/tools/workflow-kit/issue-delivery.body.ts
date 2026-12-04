@@ -155,7 +155,7 @@ const loaded = parseJson<LoadReceipt>(loadResult.stdout);
 const planKey = loaded.plan_key;
 const artifactsDir = loaded.artifacts_dir;
 const envelopePath = loaded.issue_envelope;
-const branch = deliveryBranch(planKey);
+const branch = deliveryBranch(planKey, loaded.issue_ref);
 
 async function loadPersona(role: string): Promise<string> {
   const [raw, rules] = await Promise.all([
@@ -510,6 +510,8 @@ try {
       inputs: [
         `${skillRoot}/references/blueprint/00-实现契约与阶段规范.md`,
         `${skillsRoot}/slice-implementation/SKILL.md`,
+        `${skillsRoot}/git-branch-governance/SKILL.md`,
+        `${skillsRoot}/issue-delivery-git-collaboration/SKILL.md`,
         envelopePath,
       ],
       outputs: [`${slot.worktree_path}/<write_paths 内业务代码>`],
