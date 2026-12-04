@@ -32,10 +32,9 @@ agentic-delivery-planner/
 │   ├── test_delivery_gates.py       # 单元测试套件
 │   └── audit_workflow_design.py     # R1~R5 静态设计审计
 ├── tools/workflow-kit/              # 纯 TS 路由核心与 .dwf.ts 内联构建器
-└── .zcode/
-    ├── agents/                      # 2 个专职角色（delivery-auditor / delivery-planner）
-    └── workflows/
-        └── delivery-planner.dwf.ts  # Plan 阶段 ZCode 原生动态工作流
+├── agents/                          # 2 个专职角色（delivery-auditor / delivery-planner）
+└── workflows/
+    └── delivery-planner.dwf.ts      # Plan 阶段 ZCode 原生动态工作流
 ```
 
 ## 快速验证

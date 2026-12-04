@@ -1,0 +1,146 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://go-system-builder.local/schemas/pr-remediation-result.schema.json",
+  "title": "WF-E2 PR remediation result",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "run_id",
+    "workflow_version",
+    "event_id",
+    "status",
+    "pr_number",
+    "issue_number",
+    "plan_key",
+    "branch",
+    "round",
+    "same_failure_rounds",
+    "reason",
+    "actions",
+    "slot",
+    "gates",
+    "cleanup"
+  ],
+  "properties": {
+    "schema_version": { "const": "1.0" },
+    "run_id": { "type": "string", "minLength": 1 },
+    "workflow_version": { "type": "string", "minLength": 1 },
+    "event_id": { "type": "string", "minLength": 1 },
+    "status": {
+      "enum": [
+        "pr_repushed",
+        "blocked",
+        "blocked::design",
+        "ignored_flaky",
+        "ignored_infra",
+        "ignored_non_blocking",
+        "wait_human"
+      ]
+    },
+    "pr_number": { "type": "integer", "minimum": 1 },
+    "issue_number": { "type": "integer", "minimum": 1 },
+    "plan_key": { "type": "string", "minLength": 1 },
+    "branch": { "type": "string", "pattern": "^feat/.+" },
+    "round": { "type": "integer", "minimum": 0 },
+    "same_failure_rounds": { "type": "integer", "minimum": 0 },
+    "root_cause": {
+      "enum": [
+        "rebase_conflict",
+        "implementation_defect",
+        "fixture_compatibility",
+        "design_conflict"
+      ]
+    },
+    "reason": { "type": "string", "minLength": 1 },
+    "actions": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/action" }
+    },
+    "push": { "$ref": "#/$defs/push" },
+    "slot": { "$ref": "#/$defs/slot" },
+    "dcr": { "$ref": "#/$defs/dcr" },
+    "investigator": { "$ref": "#/$defs/investigator" },
+    "gates": { "$ref": "#/$defs/gates" },
+    "cleanup": { "$ref": "#/$defs/cleanup" },
+    "test_diff_justification": { "type": "string", "minLength": 1 }
+  },
+  "$defs": {
+    "action": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["phase", "actor", "summary", "evidence_paths"],
+      "properties": {
+        "phase": { "enum": ["P0", "P1", "P2", "P3"] },
+        "actor": { "type": "string", "minLength": 1 },
+        "summary": { "type": "string", "minLength": 1 },
+        "evidence_paths": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "push": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["branch", "force_with_lease", "before_sha", "after_sha"],
+      "properties": {
+        "branch": { "type": "string", "pattern": "^feat/.+" },
+        "force_with_lease": { "type": "boolean" },
+        "before_sha": { "type": "string", "minLength": 1 },
+        "after_sha": { "type": "string", "minLength": 1 }
+      }
+    },
+    "slot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "acquired", "released"],
+      "properties": {
+        "id": { "type": "string" },
+        "acquired": { "type": "boolean" },
+        "released": { "type": "boolean" }
+      }
+    },
+    "dcr": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "path"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "path": { "type": "string", "minLength": 1 }
+      }
+    },
+    "investigator": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["invoked"],
+      "properties": {
+        "invoked": { "type": "boolean" },
+        "contract_path": { "type": "string", "minLength": 1 }
+      }
+    },
+    "gates": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["static", "failed_flow", "test_suite"],
+      "properties": {
+        "static": { "enum": ["passed", "failed", "not_run"] },
+        "failed_flow": { "enum": ["passed", "failed", "not_run"] },
+        "test_suite": { "enum": ["passed", "failed", "not_run"] }
+      }
+    },
+    "cleanup": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["released", "worktree_preserved", "errors"],
+      "properties": {
+        "released": { "type": "boolean" },
+        "worktree_preserved": { "type": "boolean" },
+        "errors": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  }
+}

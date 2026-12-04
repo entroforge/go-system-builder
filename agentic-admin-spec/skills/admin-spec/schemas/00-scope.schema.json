@@ -1,0 +1,153 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentic-admin-spec.local/schemas/00-scope.schema.json",
+  "title": "Stage 0 Scope, Closure & Routing Contract",
+  "description": "00-总纲与 02C 第一节产出的定界、行走骨架、单向闭包入度表与五维诊断路由契约",
+  "type": "object",
+  "required": [
+    "moduleId",
+    "moduleName",
+    "stage",
+    "programBaselineVersion",
+    "walkingSkeleton",
+    "outOfScopeList",
+    "decompositionCheck",
+    "hardConstraints",
+    "mandatoryConcepts",
+    "entitiesDependencyGraph",
+    "subScenarioRouting"
+  ],
+  "properties": {
+    "moduleId": {
+      "type": "string",
+      "minLength": 2,
+      "description": "模块唯一标识，如 03A-L1a-catalog"
+    },
+    "moduleName": {
+      "type": "string",
+      "minLength": 1
+    },
+    "stage": {
+      "type": "string",
+      "enum": ["L1-a", "L1-b", "L2", "L3"]
+    },
+    "programBaselineVersion": {
+      "type": ["string", "null"],
+      "description": "本模块设计消费的 Program Manifest 基线版本；无项目级基线时为 null"
+    },
+    "walkingSkeleton": {
+      "type": "object",
+      "required": ["backboneSteps", "minimalSliceGoal"],
+      "properties": {
+        "backboneSteps": {
+          "type": "array",
+          "minItems": 2,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "minimalSliceGoal": { "type": "string", "minLength": 1 }
+      }
+    },
+    "outOfScopeList": {
+      "type": "array",
+      "minItems": 1,
+      "description": "本阶段明确不做清单（L1-b/L2/L3 裁剪项），严禁为空；逐条稳定编号供下游审计作可追溯 N/A 背书",
+      "items": {
+        "type": "object",
+        "required": ["id", "item", "deferredToStage", "reason"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^OOS-[0-9]{2,}$", "description": "稳定编号，如 OOS-01" },
+          "item": { "type": "string", "minLength": 1 },
+          "deferredToStage": { "type": "string", "enum": ["L1-b", "L2", "L3", "OUT_OF_SCOPE"] },
+          "reason": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "decompositionCheck": {
+      "type": "object",
+      "description": "必填：模块拆解 6 维判尺与跨模块共享事实权责声明",
+      "required": ["granularity", "sixDimensionNotes", "sharedFacts"],
+      "properties": {
+        "granularity": { "type": "string", "enum": ["INDEPENDENT_MODULE", "WORKSPACE_AREA"] },
+        "sixDimensionNotes": { "type": "string", "minLength": 1 },
+        "sharedFacts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["fact", "soleWriter", "readers", "handoffBoundary"],
+            "properties": {
+              "fact": { "type": "string", "minLength": 1 },
+              "soleWriter": { "type": "string", "minLength": 1 },
+              "readers": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+              "handoffBoundary": { "type": "string", "minLength": 1 }
+            }
+          }
+        }
+      }
+    },
+    "hardConstraints": {
+      "type": "array",
+      "description": "必填：业务硬约束清单（无则显式填 []），每条须说明打破的代价",
+      "items": {
+        "type": "object",
+        "required": ["constraint", "breakCost"],
+        "properties": {
+          "constraint": { "type": "string", "minLength": 1 },
+          "breakCost": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "mandatoryConcepts": {
+      "type": "array",
+      "description": "必填：必保概念与不变量清单（MND-01..N，无则显式填 []），凡 mustPreserveInUi=true 必须在 01C conceptLedger 逐条挂账",
+      "items": {
+        "type": "object",
+        "required": ["id", "concept", "invariant", "mustPreserveInUi"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^MND-[0-9]{2,}$" },
+          "concept": { "type": "string", "minLength": 1 },
+          "invariant": { "type": "string", "minLength": 1 },
+          "mustPreserveInUi": { "type": "boolean" }
+        }
+      }
+    },
+    "entitiesDependencyGraph": {
+      "type": "array",
+      "minItems": 1,
+      "description": "候选一等对象静态依赖表，Gate 0 将对其执行拓扑零环校验与内核校验",
+      "items": {
+        "type": "object",
+        "required": ["entity", "dependsOn", "closureLevel"],
+        "properties": {
+          "entity": { "type": "string", "minLength": 1 },
+          "dependsOn": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "closureLevel": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5
+          },
+          "isCoreKernel": { "type": "boolean" }
+        }
+      }
+    },
+    "subScenarioRouting": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["subScenario", "routes", "rationale"],
+        "properties": {
+          "subScenario": { "type": "string", "minLength": 1 },
+          "routes": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string", "enum": ["01A", "01B", "01C"] }
+          },
+          "rationale": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  }
+}

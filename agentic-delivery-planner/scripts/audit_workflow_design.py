@@ -4,7 +4,7 @@
 Verifies 6 deterministic rules:
   R1. Domain Purity: zero legacy REQ / reqId residue
   R2. ZCode Runtime Contract & Build Drift: /* zcode-workflow */, no import/export, sync report(), 3-arg artifact.file(), build.py --check
-  R3. Persona & Agent Integrity: every loadPersona(role) maps to .zcode/agents/<role>.md with valid frontmatter + body; no orphan agents
+  R3. Persona & Agent Integrity: every loadPersona(role) maps to agents/<role>.md with valid frontmatter + body; no orphan agents
   R4. Gate & Schema Referential Integrity: every referenced gate exists in validate_delivery_plan.py; every schemas/*.json parses
   R5. Blueprint-to-Code Phase Sync: every phase() in .dwf.ts is reflected in blueprint/02
   R6. Dependency Boundary: workflows may only call scripts/ inside this toolkit; no "../" relative path escaping the toolkit
@@ -33,7 +33,7 @@ SUPPORTED_GATES = {"0", "1", "2", "3", "all"}
 
 def check_r1_domain_purity(root: Path) -> list[str]:
     errors: list[str] = []
-    scan_dirs = [root / ".zcode", root / "schemas", root / "scripts", root / "tools" / "workflow-kit"]
+    scan_dirs = [root / "workflows", root / "agents", root / "schemas", root / "scripts", root / "tools" / "workflow-kit"]
     excluded = {"audit_workflow_design.py"}
     for d in scan_dirs:
         if not d.exists():
@@ -49,7 +49,7 @@ def check_r1_domain_purity(root: Path) -> list[str]:
 
 def check_r2_runtime_contract(root: Path, run_build_check: bool = True) -> list[str]:
     errors: list[str] = []
-    wf_dir = root / ".zcode" / "workflows"
+    wf_dir = root / "workflows"
     dwf_files = sorted(wf_dir.glob("*.dwf.ts")) if wf_dir.exists() else []
     if not dwf_files:
         return [f"[R2 运行时契约] {wf_dir} 下未找到任何 .dwf.ts 工作流文件"]
@@ -93,8 +93,8 @@ def check_r2_runtime_contract(root: Path, run_build_check: bool = True) -> list[
 
 def check_r3_persona_integrity(root: Path) -> list[str]:
     errors: list[str] = []
-    wf_dir = root / ".zcode" / "workflows"
-    agents_dir = root / ".zcode" / "agents"
+    wf_dir = root / "workflows"
+    agents_dir = root / "agents"
 
     referenced_roles: set[str] = set()
     for wf in sorted(wf_dir.glob("*.dwf.ts")) if wf_dir.exists() else []:
@@ -122,14 +122,14 @@ def check_r3_persona_integrity(root: Path) -> list[str]:
     existing_agents = {p.stem for p in agents_dir.glob("*.md")} if agents_dir.exists() else set()
     orphans = sorted(existing_agents - referenced_roles)
     if orphans:
-        errors.append(f"[R3 孤儿角色检测] .zcode/agents/ 中存在未被工作流引用的孤儿角色: {orphans}")
+        errors.append(f"[R3 孤儿角色检测] agents/ 中存在未被工作流引用的孤儿角色: {orphans}")
 
     return errors
 
 
 def check_r4_gate_and_schema_integrity(root: Path) -> list[str]:
     errors: list[str] = []
-    wf_dir = root / ".zcode" / "workflows"
+    wf_dir = root / "workflows"
     schemas_dir = root / "schemas"
 
     if schemas_dir.exists():
@@ -159,7 +159,7 @@ def check_r5_blueprint_sync(root: Path) -> list[str]:
         return ["[R5 蓝图同步] 缺少 blueprint/02-平台无关幂等提单与ZCode工作流规范.md"]
 
     bp_text = bp_02.read_text(encoding="utf-8")
-    wf_dir = root / ".zcode" / "workflows"
+    wf_dir = root / "workflows"
     for wf in sorted(wf_dir.glob("*.dwf.ts")) if wf_dir.exists() else []:
         src = wf.read_text(encoding="utf-8")
         for phase_name in re.findall(r'phase\s*\(\s*["\']([^"\']+)["\']\s*\)', src):
@@ -182,7 +182,7 @@ def check_r6_dependency_boundary(root: Path) -> list[str]:
     and on files outside this toolkit (e.g. a second asset-board entry point).
     """
     errors: list[str] = []
-    wf_dir = root / ".zcode" / "workflows"
+    wf_dir = root / "workflows"
     for wf in sorted(wf_dir.glob("*.dwf.ts")) if wf_dir.exists() else []:
         rel = wf.relative_to(root)
         src = wf.read_text(encoding="utf-8")

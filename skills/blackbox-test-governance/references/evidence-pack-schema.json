@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Black-Box Test Failure Evidence Pack",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "plan_key",
+    "round",
+    "ac_id",
+    "test_file",
+    "test_name",
+    "repro_command",
+    "expected",
+    "actual",
+    "artifacts"
+  ],
+  "properties": {
+    "plan_key": {
+      "type": "string",
+      "pattern": "^[A-Z0-9]+-[A-Z0-9-]+$"
+    },
+    "round": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2
+    },
+    "ac_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "test_file": {
+      "type": "string",
+      "pattern": "^tests/(e2e|api)/"
+    },
+    "test_name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "repro_command": {
+      "type": "string",
+      "minLength": 1
+    },
+    "expected": {
+      "type": "string",
+      "minLength": 1
+    },
+    "actual": {
+      "type": "string",
+      "minLength": 1
+    },
+    "artifacts": {
+      "type": "object",
+      "required": ["console_errors", "failed_http", "server_log_window"],
+      "properties": {
+        "playwright_trace": { "type": "string" },
+        "screenshot": { "type": "string" },
+        "console_errors": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "failed_http": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["method", "url", "status"],
+            "properties": {
+              "method": { "type": "string" },
+              "url": { "type": "string" },
+              "status": { "type": "integer" },
+              "body_excerpt": { "type": "string" }
+            }
+          }
+        },
+        "server_log_window": { "type": "string" }
+      }
+    },
+    "testability_request": {
+      "type": "string"
+    }
+  }
+}

@@ -1,0 +1,185 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentic-ui-system.local/schemas/01-verbal-glossary.schema.json",
+  "title": "U2 界面语言与状态词典契约",
+  "description": "校验 ui-system/spec/01-verbal-glossary.json：状态词典（同词同色）、动作标签（零修辞实词化）、冲突场景收敛档与跨组件全局使用决策清单。Gate 1 的结构判定依据，字段口径对齐 blueprint/02-U2视觉语言与多维Tokens规范.md 闭包 D-S1 与 blueprint/03 第七节。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "project_name",
+    "status_terms",
+    "action_labels",
+    "conflict_scene_policy",
+    "global_decisions"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "2.0",
+      "description": "契约版本号；当前固定为 2.0"
+    },
+    "project_name": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 64,
+      "pattern": "^[\\w\\u4e00-\\u9fff][\\w\\u4e00-\\u9fff .-]{1,63}$",
+      "description": "项目唯一名称，必须与 00-design-constitution.json 一致"
+    },
+    "status_terms": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 100,
+      "description": "全站统一状态词典；同一状态严禁在不同组件中出现多种说法或多种颜色映射",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["term", "color_token_ref", "forbidden_synonyms", "surfaces", "scene"],
+        "properties": {
+          "term": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 24,
+            "description": "状态词本体（如 待确认 / 处理中 / 已驳回 / 结果未知），全站唯一写法"
+          },
+          "color_token_ref": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 120,
+            "pattern": "^[a-z][a-z0-9-]*(\\.[a-z0-9-]+)+$",
+            "description": "该状态绑定的语义 Token 引用（点号路径，如 status.warning.bg、status.unknown.fg），必须存在于 tokens/semantic.*.tokens.json"
+          },
+          "forbidden_synonyms": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 20,
+            "description": "该状态禁止出现的同义说法（含历史遗留叫法），用于消除一词多义",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 24
+            }
+          },
+          "surfaces": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 3,
+            "uniqueItems": true,
+            "description": "该状态出现的接触面范围；surface 唯一指接触面，不表示表达强度",
+            "items": {
+              "type": "string",
+              "enum": ["marketing", "portal", "workspace"]
+            }
+          },
+          "scene": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 200,
+            "description": "该状态的典型出现场景，用于评审时判断语义边界"
+          }
+        }
+      }
+    },
+    "action_labels": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 200,
+      "description": "动作标签词典：操作文案必须绑定明确动词与对象，禁止“确定 / 好的”式零信息文案",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["verb", "object", "forbidden"],
+        "properties": {
+          "verb": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 16,
+            "description": "动作动词（如 提交 / 暂不 / 驳回），必须具体可执行"
+          },
+          "object": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32,
+            "description": "动作对象（如 审批 / 删除），与动词组合成完整按钮文案"
+          },
+          "forbidden": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 20,
+            "description": "该动作场景下禁止使用的含糊文案（如 确定 / 好的 / 点击这里）",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 24
+            }
+          }
+        }
+      }
+    },
+    "conflict_scene_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "冲突场景收敛档：涉及金额、权限、不可逆删除与报错文案时自动切入零修辞档",
+      "required": ["entry_triggers", "mode", "rules"],
+      "properties": {
+        "entry_triggers": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "uniqueItems": true,
+          "description": "触发零修辞收敛档的场景类型",
+          "items": {
+            "type": "string",
+            "enum": ["amount", "permission", "irreversible_delete", "error_copy"]
+          }
+        },
+        "mode": {
+          "type": "string",
+          "const": "zero_rhetoric",
+          "description": "收敛档模式名，固定为零修辞档（zero rhetoric）"
+        },
+        "rules": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 20,
+          "description": "收敛档下的具体规则清单，如取消/拒绝入口须与主按钮同屏等权可达",
+          "items": {
+            "type": "string",
+            "minLength": 4,
+            "maxLength": 300
+          }
+        }
+      }
+    },
+    "global_decisions": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 10,
+      "description": "跨组件全局使用决策清单（如 同屏仅 1 个 primary 按钮）；上限 10 条，与消费仓 AGENTS.md 保持同步",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "rule", "rationale"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^GD-[0-9]{2,3}$",
+            "description": "决策唯一编号，形如 GD-01"
+          },
+          "rule": {
+            "type": "string",
+            "minLength": 4,
+            "maxLength": 300,
+            "description": "决策正文：可被静态检查或组件库约束的明确规则"
+          },
+          "rationale": {
+            "type": "string",
+            "minLength": 4,
+            "maxLength": 300,
+            "description": "决策理由：说明为什么这样定，便于后续演化时复核"
+          }
+        }
+      }
+    }
+  }
+}

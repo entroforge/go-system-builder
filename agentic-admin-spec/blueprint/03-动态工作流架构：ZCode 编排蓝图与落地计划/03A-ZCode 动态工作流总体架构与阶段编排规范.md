@@ -1,5 +1,7 @@
 # 03A-ZCode 动态工作流总体架构与阶段编排规范
 
+> 布局说明：资源仓中蓝图位于 `blueprint/`，skill 源包位于 `skills/admin-spec/`，生成工作流位于 `workflows/`；安装后蓝图进入 `<target>/.agents/skills/admin-spec/references/blueprint/`，工作流进入 `<target>/.zcode/workflows/`。
+
 ## 一、 体系定位与设计边界
 
 ### 1. 在多工作流工程体系中的卡位
@@ -11,9 +13,9 @@
 | **后台模块整体设计**（前置领域设计，早于下游任务/需求细拆） | S1 范围锁定、S2 模块整体设计、S3 契约、S4 任务规划、S5 文档验证 | 聚焦后台业务模块的整体架构与领域设计（不预先切分细粒度单点需求），通过 **行走骨架定界（00）+ OOUX/ORCA（01A）+ Event Modeling/正交状态机（01B）+ Fiori Floorplans/五态一冲突（01C）** 完成整体建模，并以 **16 条完备性审计 + 两阶段 Readiness 签发** 守住进入实现前的硬边界。 |
 | **Prototype Design**（用户流与原型） | S2 用户流与可评审原型 | 将泛化的低保真原型，升级为 **容器定量路由 + SDUI 控件字典 + 组件白名单禁令 + 边界 Seed Data 与六态 Harness 调试浮窗（02C）**。 |
 
-本仓库严格遵守 **“蓝图（Specification）与实现（Runtime）解耦”** 原则：
+本 skill 严格遵守 **“蓝图（Specification）与实现（Runtime）解耦”** 原则：
 - **`blueprint/`（单一设计事实源）**：只沉淀方法论、工作流完成契约、编排拓扑、角色边界、资产交接与门禁逻辑，不混入具体运行脚本或业务模块产物。
-- **`AGENTS.md`、`.zcode/`、`schemas/`、`scripts/`（运行时实现产物）**：作为蓝图的工程化载体；任何运行时规则修订必须先回溯并对齐本蓝图。
+- **`references/agents-md.md`、`.zcode/workflows/`（目标项目入口）、`schemas/`、`scripts/`（skill 运行时资产）**：作为 skill 的工程化载体；任何运行时规则修订必须先回溯并对齐本蓝图。
 
 ### 2. L2 工作流完成契约声明
 
@@ -51,8 +53,8 @@
 
 基于 [ZCode 动态工作流](https://zcode.z.ai/cn/docs/workflow) 与 [ZCode 子智能体](https://zcode.z.ai/cn/docs/subagents) 的原生能力，运行时按三层组织：
 
-1. **全局铁律层（`AGENTS.md`）**：存放演进台阶、单向闭包、派生状态禁令、UI 负向禁令与门禁校验命令，默认注入各上下文。
-2. **专职角色层（`.zcode/agents/*.md`）**：按双重身份规范编写各角色文件（见第五节），同时服务平台 Subagent 与工作流 Persona。
+1. **全局铁律层（`references/agents-md.md`）**：存放演进台阶、单向闭包、派生状态禁令、UI 负向禁令与门禁校验命令；工作流加载角色时将其附加到 system prompt，不依赖目标项目根 `AGENTS.md`。资源仓本身不提供 `AGENTS.md`，避免与目标项目指令体系冲突。
+2. **专职角色层（`references/personas/*.md`）**：按双重身份规范编写各角色文件（见第五节），作为工作流 Persona 的权威正文。skill 目录不会自动注册 ZCode Agent 类型；若还需要平台 Subagent 类型，必须另行安装到 `.zcode/agents/`。
 3. **动态编排层（`.zcode/workflows/*.dwf.ts`）**：因为 ZCode `.dwf.ts` 不支持 `import`、`export` 或嵌套工作流，采用 **作者阶段构建内联模式（借鉴 `workflow-kit`）**：
    - 将门禁路由、返工计数上限、DCR 构造、`stripFrontmatter` 等确定性逻辑抽离为可单元测试的纯 TypeScript 核心；
    - 编写仅调用 ZCode facade 全局 API 的工作流正文（`*.body.ts`）；
@@ -140,9 +142,13 @@ flowchart TD
 
         CHK_PROTO -->|否| BC_OUT(["完成并 return → 下游 Implementation"])
         CHK_PROTO -->|是| S5["Stage 5 (S2): 原型构建·moduleId (prototype-builder)<br/>产出 seed-data.json + 六态原型"]
-        S5 --> G4{"Gate 4 (六态浮窗 + 边界样本)<br/>失败自动修复 ≤2 次"}
+        S5 --> G4{"Gate 4 (六态 + AL-01~04 + 覆盖率公开)<br/>失败自动修复 ≤2 次"}
         G4 -->|超限| FAIL_STOP
-        G4 -->|PASS| PUB_PROTO["artifact.file 发布原型为主产物"] --> BC_OUT
+        G4 -->|PASS| S5B["Stage 5b (S2 原型盲测): 原型盲测·moduleId (prototype-jtbd-tester)<br/>零上下文验证 3 步可达 / D6 / D7 / 隔离"]
+        S5B --> GJTBD{"Gate jtbd & 盲测 PASS ?"}
+        GJTBD -->|FAIL（最多回修 1 轮）| S5
+        GJTBD -->|连续失败| FAIL_STOP
+        GJTBD -->|PASS| PUB_PROTO["artifact.file 发布原型为主产物 + 盲测报告"] --> BC_OUT
     end
 
     ROUTE -->|否 (B / C)| S0
@@ -169,20 +175,20 @@ flowchart TD
 
 ---
 
-## 五、 专职子智能体、Persona 双重身份与 Assignment 契约
+## 五、 专职子智能体、Persona 资产与 Assignment 契约
 
-### 1. `.zcode/agents/<role>.md` 的双重身份与注入铁律
+### 1. `references/personas/<role>.md` 的资产与注入铁律
 
-ZCode 动态工作流中的 `agent(name, persona)` **不会自动加载 `.zcode/agents/*.md` 的 frontmatter，frontmatter 中的工具限制对工作流内创建的子 Agent 也不生效**。因此必须执行以下规范：
+ZCode 动态工作流中的 `agent(name, persona)` **不会自动加载 `references/personas/*.md` 的 frontmatter，frontmatter 中的工具限制对工作流内创建的子 Agent 也不生效**。因此必须执行以下规范：
 
-- **角色文件分工**：frontmatter 仅服务 ZCode 平台原生 subagent 发现；正文必须完整包含 `Mission`、职责边界、`Forbidden Actions`、`Output Contract`、`Stop Conditions` 与**模糊口径保守假设留痕规则**。
-- **脚本剥离注入**：工作流脚本必须先用 `await files.read(".zcode/agents/<role>.md")` 读取角色文件，剥离 frontmatter 后将完整正文传入 `agent(name, { system })`。
+- **角色文件分工**：frontmatter 仅作为角色元数据；若另行安装为平台 Subagent，才用于 `.zcode/agents/` 发现。正文必须完整包含 `Mission`、职责边界、`Forbidden Actions`、`Output Contract`、`Stop Conditions` 与**模糊口径保守假设留痕规则**。
+- **脚本剥离注入**：工作流脚本必须先用 `await files.read("${skillRoot}/references/personas/<role>.md")` 读取角色文件，剥离 frontmatter 后将完整正文传入 `agent(name, { system })`。
 - **结构化 `Assignment` 派发**：`ask()` 中只传路径与结构化责任描述（`id`、`role`、`responsibility`、`inputs`、`outputs`、`forbidden`、`doneWhen`），不塞入大文件内容，让子 Agent 自行按需读取。
 - **稳定责任命名**：子 Agent 名称采用可读且稳定的责任 ID（如 `定界·03A-L1a-catalog`、`ORCA建模·03A-L1a-catalog`、`审计-r1·03A-L1a-catalog`），既方便时间线追踪，也利于 ZCode `amend` 缓存命中。
 
 ### 2. 角色矩阵与模型分层策略
 
-| 角色（`.zcode/agents/`） | 覆盖关注点 | 绑定蓝图章节 | 独立性与写范围边界 | 推荐模型档位 |
+| 角色（`references/personas/`） | 覆盖关注点 | 绑定蓝图章节 | 独立性与写范围边界 | 推荐模型档位 |
 | :--- | :--- | :--- | :--- | :--- |
 | `scope-router` | S1 | `00` + `02C §1-2` | 只写 `00-scope.json`；记录 Program 基线；模糊边界采用保守切片留痕 | 旗舰高推理档 |
 | `ooux-architect` | S2 / S3 | `01A` + `02C §5.3` | 只写 `01A-orca.json` 与 `.dbml` | 中高推理档 |
@@ -193,6 +199,7 @@ ZCode 动态工作流中的 `agent(name, persona)` **不会自动加载 `.zcode/
 | `confirmer` | S5 | `02A` + 交叉审查 | 新上下文，只复现阻塞 Finding 证据，不修复 | 经济快模型 / 标准档 |
 | `readiness-verifier` | S5 出口 | Readiness 两阶段 | Class A 写 Decision；Class B/C 只写 `REVIEW.md` 独立结论 | 旗舰高推理档 |
 | `prototype-builder` | S2 原型 | `02C §5-6` | 只写 `prototype/` | 强编码模型 |
+| `prototype-jtbd-tester` | S2 原型盲测 | `02C §5-6` + JTBD Schema | 零上下文隔离（不读 SPEC/契约），只写 `prototype/jtbd-blind-test.json` | 经济快模型 / 标准档 |
 | `change-brief-author` | Class A | Change Brief Schema | 只写 `change-brief.json`，发现基线影响必须置 draft | 标准档 |
 | `change-brief-reviewer` | Class A | Change Brief Schema | 独立上下文，仅回写 `classification_review` | 标准档 |
 
@@ -212,20 +219,21 @@ ZCode 动态工作流中的 `agent(name, persona)` **不会自动加载 `.zcode/
 
 所有可由机器判定的规则全部下沉到 `scripts/validate_gates.py`（通过 `world.run` 退出码裁决，绝不用大模型口头“确认通过”）：
 
-- **Gate 0（零环尺 + 阶段纯洁性）**：先做 JSON Schema 实例校验，再校验拓扑零环、未知依赖、内核出度为 0 且入度最高、`outOfScopeList` 非空、路由因果顺序。
+- **Gate 0（零环尺 + 阶段纯洁性 + 6 维拆解）**：先做 JSON Schema 实例校验（必填 `decompositionCheck`、`hardConstraints`、`mandatoryConcepts` 与编号化 `outOfScopeList`），再校验拓扑零环、未知依赖、内核出度为 0 且入度最高、路由因果顺序。
 - **Gate 1A（三端归属尺 + 四类反例尺 + ABAC）**：Schema 实例校验通过后，检查金额/库存/唯一标识/状态字段 `L2_db_constraint` 非空；`READ_LIST` 声明 `rowScope`；`WRITE` 具备 4 类反例。
-- **Gate 1B（漂移反证尺 + 专属命令尺 + 四维异常尺 + 口径一致）**：Schema 实例校验通过后，检查持久化状态绑定写入命令、派生状态具计算公式、高敏命令覆盖四维故障切片、对象名与 `01A` 严格一致；所有 Question 必须为 `RESOLVED` 且 `resolution` 非空。
-- **Gate 1C（全局导航铁律 + 容器合规尺 + 五态一冲突）**：Schema 实例校验通过后，检查一级菜单仅绑一等对象、破坏性/重度操作容器合规、7 项界面状态齐全且无负向禁令违规。
-- **Gate 3（审计一致性）**：Schema 实例校验确保每条审计项都有非空 `evidence`；再校验 16 条完整覆盖、`overallStatus` 与各条结论及 `reworkTargets` 严格自洽。
+- **Gate 1B（漂移反证尺 + 专属命令尺 + 四维异常尺 + 覆盖配比）**：Schema 实例校验通过后（必填 `coverageProfile`、`forbiddenSideEffects`、`recovery`），检查持久化状态绑定写入命令、派生状态具计算公式、高敏命令覆盖四维故障切片、正反场景容量比达标、禁止裸 `recovery="N/A"`（须附 `>=8` 字 `recoveryReason`）、对象名与 `01A` 严格一致；所有 Question 必须为 `RESOLVED` 且 `resolution` 非空。
+- **Gate 1C（全局导航铁律 + 容器合规尺 + 五态一冲突 + 概念挂账）**：Schema 实例校验通过后（必填 `conceptLedger` 与 `uniqueFacts`），检查一级菜单仅绑一等对象、破坏性/重度操作容器合规、7 项界面状态齐全、`00-scope.mandatoryConcepts` 中所有 `mustPreserveInUi=true` 项逐条挂账、单屏事实不重复呈现且无负向禁令违规。
+- **Gate 3（审计一致性 + 结构化 N/A）**：Schema 实例校验确保每条审计项都有具体 `evidence`（拦截空泛占位词）；凡标注 `N/A` 必须填写四字段 `naChecklist`（禁止裸 N/A）；再校验 16 条完整覆盖、`overallStatus` 与各条结论及 `reworkTargets` 严格自洽。
 - **TASK DAG / SPEC / ASSETS 门禁**：分别校验 `task-dag.json` 的依赖无环与写范围、`SPEC.md` 存在且含 TASK DAG 章节、`ASSETS.md` 已登记当前模块目录。
 - **Readiness 阶段一（确定性计算）**：按 `00-scope.json` 实际启用的分线消费契约，校验基线一致性、S1–S5 证据、SPEC/REVIEW/TASK DAG/ASSETS、无未关闭 Question 与未处置 blocker，输出待签发的派生结果。
-- **Gate 4（原型六态与白名单净度）**：校验边界 Seed Data 覆盖 4 类样本，原型源码包含 `ideal / emptyFirstUse / emptyNoMatch / loading / error / conflict409` 六个 Harness 状态标识。
+- **Gate 4（原型六态 + 反偷懒 `AL-01~04` + 覆盖率公开）**：校验边界 Seed Data 覆盖 4 类样本，原型源码包含 `ideal / emptyFirstUse / emptyNoMatch / loading / error / conflict409` 六个 Harness 状态标识，执行 `AL-01~04` 反偷懒扫描、剥离 `<details>` 后的主画布 `UX-LINT-02` 零黑话扫描与页面 SHA-256 指纹去重，并在 CLI 公开输出 `GATE 4 COVERAGE` 覆盖率指标。
+- **Gate jtbd（零上下文原型盲测门禁）**：校验 `prototype/jtbd-blind-test.json` 的零上下文声明、每条任务卡的 3 步可达性（`clicksToReach <= 3`）、D6/D7/整页零复刻/角色隔离四项判尺、具体取证及 `overallStatus` 自洽。
 
 ---
 
 ## 七、 运行时 phase 注册表（R5 精确同步依据）
 
-`.zcode/workflows/admin-module-design.dwf.ts` 中出现的每一个 `phase("...")` 都必须在下表精确出现；表名变更时同步更新本注册表，禁止只用阶段前缀做子串匹配。
+资源仓 `workflows/admin-module-design.dwf.ts` 中出现的每一个 `phase("...")` 都必须在下表精确出现；安装后对应目标项目 `.zcode/workflows/admin-module-design.dwf.ts`。阶段名变更时同步更新本注册表，禁止只用阶段前缀做子串匹配。
 
 | phase 字面量 | 触发条件 | 职责 |
 | :--- | :--- | :--- |
@@ -237,4 +245,5 @@ ZCode 动态工作流中的 `agent(name, persona)` **不会自动加载 `.zcode/
 | `Stage 1b (S2/S3): 01B 强流程与 01C 控盘交互并发推导` | 启用 01B 或 01C 且 DCR 需要 | 流程与交互并发推导 |
 | `Stage 2 & 3 (S4/S5): 四层融合、TASK DAG 与 16 条交叉审查闭环` | B/C 必需 | 融合、TASK DAG、审计、复现与定向返工 |
 | `Stage 4 (S5 出口): 两阶段 Readiness 签发` | B/C 必需 | 确定性计算与独立 Verifier 结论 |
-| `Stage 5 (S2 原型): 六态可交互原型生成与 Gate 4 验收` | `ready && buildPrototype && run01C` | 六态原型与 Gate 4 |
+| `Stage 5 (S2 原型): 六态可交互原型生成与 Gate 4 验收` | `ready && buildPrototype && run01C` | 六态原型、AL-01~04 与 Gate 4 覆盖率公开 |
+| `Stage 5b (S2 原型盲测): 零上下文 JTBD 原型盲测与 Gate jtbd 验收` | `ready && buildPrototype && run01C` | 零上下文 JTBD 盲测、3 步可达与 D6/D7 闭环复验 |

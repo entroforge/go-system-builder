@@ -24,7 +24,7 @@
 
 | 维度 | 具体内容 |
 | --- | --- |
-| **前置输入** | 1. 7 个结构化工作流参数：`mode`（`bootstrap \| iterate`）、`tier`（`mvb \| standard \| scale`）、`requestPath`、`targetDir`、`components`、`uiSystemRoot`（默认 `ui-system`）、`baselineRef`<br>2. `ASSETS.md` 中的 `foundation` 基线（系统愿景、目标用户、前端技术栈）<br>3. `iterate` 模式下的组件缺口短说明、例外转正记录或执行层回流的 `dcr/DCR-<plan_key>-<seq>.md` |
+| **前置输入** | 1. 7 个结构化工作流参数：`mode`（`bootstrap \| iterate`）、`tier`（`mvb \| standard \| scale`）、`requestPath`、`targetDir`、`components`、`skillRoot`（默认 `.agents/skills/ui-design-system`）、`baselineRef`<br>2. `ASSETS.md` 中的 `foundation` 基线（系统愿景、目标用户、前端技术栈）<br>3. `iterate` 模式下的组件缺口短说明、例外转正记录或执行层回流的 `dcr/DCR-<plan_key>-<seq>.md` |
 | **正式产出** | 1. **UI 规范目录**（`ui-system/spec/`）：`00-design-constitution.json`、`01-verbal-glossary.json`、四维 DTCG Tokens 源码与 `dist/tokens/*` 编译产物、`showcase/` 样板页及 `review-notes/` 审查与确认记录<br>2. **Vue 3 组件库目录**（`ui-system/components/`）：扁平同置的 Vue 3 + TS + Tailwind 组件、`src/recipes/` 黄金配方、`src/lib/cn.ts`、`vue-component-meta` 单源萃取的 `registry.json` 与 `ui-index.md`、`exceptions.md`、`retired-ledger.md` 及灌测/无障碍报告<br>3. 目标项目根目录 `ASSETS.md` 中登记的两行资产：`ui-spec` 与 `component-library` |
 | **明确不做（边界）** | 不包含具体业务领域模型、后端 API 契约或业务页面逻辑；不替代业务子系统设计页面信息架构；组件库目录不保留第二份 Token 源文件或编译产物 |
 
@@ -96,14 +96,14 @@ flowchart TB
 
 ### 5.2 上板登记与下游消费
 
-工作流收尾通过 `world.run` 在仓库根调用 `python3 tools/asset_board.py register`（见 [L4 资产看板](../l4-mechanisms/L4-asset-board.md)），在目标项目根目录 `ASSETS.md` 登记两行资产：
+工作流收尾通过 `world.run` 调用包内自包含工具 `${skillRoot}/scripts/asset_board.py register`（见 [L4 资产看板](../l4-mechanisms/L4-asset-board.md)），在目标项目根目录 `ASSETS.md` 登记两行资产：
 - `ui-spec` → `ui-system/spec/`（UI 设计规范、Tokens 源码与编译产物、样板与审查记录）；
 - `component-library` → `ui-system/components/`（Vue 3 组件库、配方、自动萃取注册表与治理台账）。
 
 **下游消费与回流闭环**：
 - **[L3 子系统整体设计工作流](L3-wf-subsystem-design.md)**：读取 `ui-spec` 与 `component-library` 白名单，确保 Floorplans 与六态原型只引用真实存在的组件、配方与 Tokens；
 - **[L3 交付规划与提单工作流](L3-wf-delivery-planner.md)**：在 Phase 1（C1–C8 审计）中核查各子系统引用的 UI 组件是否均已被 `component-library` 覆盖；
-- **[L3 执行层单 Issue 工作流](L3-wf-issue-execution.md)**：前端切片直接通过 0/1/2 阶检索消费组件库；若实现期确认公共组件缺口或上游 UI 规范冲突，按 [L4 返工路由](../l4-mechanisms/L4-rework-routing.md) 触发 `return_to_ui_iterate` 或写入 `dcr/DCR-<plan_key>-<seq>.md` 回流本工作流 `iterate` 模式补齐。
+- **[L3 执行层单 Issue 交付工作流](L3-wf-issue-delivery.md)**：前端切片直接通过 0/1/2 阶检索消费组件库；若实现期确认公共组件缺口或上游 UI 规范冲突，按 [L4 返工路由](../l4-mechanisms/L4-rework-routing.md) 触发 `return_to_ui_iterate` 或写入 `dcr/DCR-<plan_key>-<seq>.md` 回流本工作流 `iterate` 模式补齐。
 
 ## 6. 理论依据与业界实践支撑
 

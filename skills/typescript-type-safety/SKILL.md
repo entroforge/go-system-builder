@@ -2,41 +2,26 @@
 name: typescript-type-safety
 description: Use when TypeScript types, compiler configuration, type boundaries, or type-check failures change
 category: best-practice
-version: 0.3.0
+version: 1.0.0
 ---
 # TypeScript Type Safety
-## Authority
-Technical practice only. Stage routing remains in `docs/control/agent-protocol.md`; the locked contract owns externally visible semantics.
-## Applicability
-Apply to TypeScript source, generated declaration boundaries, compiler settings, or type-check failures.
-## Required Inputs
-Read the affected TypeScript configuration, public types, runtime validation boundary, and type-check command.
-## Quality Criteria
-Preserve sound public boundaries, avoid unsound escape hatches, and make the project type check deterministically.
-## Outputs
-One type-safe implementation or a scoped type-safety review conclusion with command evidence.
-## N/A Criteria
-N/A when no TypeScript code, declarations, or compiler configuration is affected.
-## Stop Conditions
-Model runtime inputs and diagnose type-check failures within the assigned scope. Report a required incompatible public-contract change or missing authoritative input to Main; an unresolved check remains unfinished work, not an automatic approval request.
-## Non-Goals
-Do not use types to invent runtime behavior or replace runtime validation.
 
-## Operating Procedure
-1. Identify the type boundary: public API, component props/emits, store state, external input, generated declaration, or compiler configuration.
-2. Select the narrowest truthful model. Default new code to `strict`; model absence and variants explicitly, with discriminated unions when states differ.
-3. Validate unknown runtime data before it enters trusted types. Any assertion or compiler opt-out records its scope, reason, owner, and removal condition.
-4. Run the repository type-check command and review public declaration changes as compatibility changes.
+Technical reference for TypeScript source and type boundaries. Externally visible API and component contracts remain authoritative in `docs_anchors` and `agentic-ui-system`.
 
-## Evidence Checklist
-- Changed `tsconfig`/project-reference scope and the exact type-check command.
-- Runtime validation location for each untrusted boundary.
-- Compatibility assessment for exported types, serialized data, and generated declarations.
+## Core Rules
+1. **Strict by Default**: Keep `strict: true` enabled; model mutually exclusive states with discriminated unions rather than bags of optional fields.
+2. **Validate Untrusted Runtime Boundaries**: TypeScript types are erased at runtime — parse and validate API payloads, route params, query strings, and storage data before casting into trusted domain types.
+3. **Avoid Unsound Escape Hatches**: Do not use `any`, broad `as` assertions, or `@ts-ignore` to silence boundary mismatches. If an escape hatch is unavoidable, use `@ts-expect-error` with an inline reason.
+4. **Deterministic Type-Check Gate**: Ensure `tsc --noEmit` (or `vue-tsc --noEmit`) passes cleanly as part of the zero-token static baseline.
 
 ## Common Failure Modes
-- `any`, broad assertions, or `@ts-ignore` hide a boundary mismatch.
-- Optional fields encode mutually exclusive states and allow impossible combinations.
-- Passing type-check evidence is presented as proof of runtime input validation.
+- Using `any` or `as TargetType` on raw HTTP JSON responses, hiding wire-shape mismatches until runtime.
+- Encoding mutually exclusive UI/domain states as independent booleans (`isLoading`, `isError`, `data?`) allowing impossible states.
+- Treating a passing `tsc` check as proof of runtime input validation.
+
+## Verification Checklist
+- `tsc --noEmit` / `vue-tsc --noEmit` exits `0` with zero suppressed boundary errors.
+- Untrusted external inputs are validated or parsed at the boundary before entering typed state.
 
 ## Primary Sources
 - [TypeScript strictness](https://www.typescriptlang.org/docs/handbook/2/basic-types.html)

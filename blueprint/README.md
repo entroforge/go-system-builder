@@ -61,7 +61,7 @@ blueprint 是人类与 agent 建立设计共识的入口，也是框架维护者
 
 文档统一使用中文叙述。必要的代码、命令、字段和产品名称保留原名，术语在首次出现时解释；同一概念不反复切换中英文或另造简称。正文直接描述现行约束，不用追加“新版优先于旧版”的方式修订。
 
-历史方案、迁移计划、调查记录、版本日志和测试证据不放在 blueprint。维护历史按[仓库归档约定](../packaging/README.md)保存，Git 保留已提交文档的演化。旧 L3/L4 文件及历史排错记录已清理移除，历史报告和代码注释中的旧路径只表示当时版本，解析时应查对应 Git 提交，不按现行蓝图理解。验证报告必须说明实际源码、平台与执行范围，不能由设计文档的存在推导实现已通过。
+历史方案、迁移计划、调查记录、版本日志和测试证据不放在 blueprint。维护历史由 Git 提交记录保留演化。旧 L3/L4 文件及历史排错记录已清理移除，历史报告和代码注释中的旧路径只表示当时版本，解析时应查对应 Git 提交，不按现行蓝图理解。验证报告必须说明实际源码、平台与执行范围，不能由设计文档的存在推导实现已通过。
 
 ## Blueprint 编写与调查范式（禁止删除本节）
 
@@ -140,6 +140,6 @@ L4 不能只列接口和禁止事项，也不能在多个文档中重复发明�
 
 ## 实现边界
 
-本仓库作为多专精工作流的汇总框架，设计层由独立专精的 ZCode 工作流承载，执行层以平台无关的 **Issue + PR/MR + CI/CD** 驱动（具体平台操作由执行 Agent 调用 `gh` / `glab` / API 或对应平台 Skill 完成）。当前仓库仍保留历史 Go/Claude 实现，各专精工作流正按总纲逐步独立落地：目前已完成 [agentic-ui-system](../agentic-ui-system/README.md)、[agentic-admin-spec](../agentic-admin-spec/README.md) 与 [agentic-delivery-planner](../agentic-delivery-planner/README.md)（已冻结至 `v0.4.0`），执行层 4 条独立工作流（[WF-E1](l3-workflows/L3-wf-issue-delivery.md)、[WF-E2](l3-workflows/L3-wf-pr-remediation.md)、[WF-E3](l3-workflows/L3-wf-t4-audit.md)、[WF-E4](l3-workflows/L3-wf-mainline-incident.md)）与测试治理 Skill 正在逐步落地；不能因蓝图存在而推断全部实现已验收完成。
+本仓库作为多专精工作流的汇总框架，设计层由独立专精的 ZCode 工作流承载，执行层以平台无关的 **Issue + PR/MR + CI/CD** 驱动（具体平台操作由执行 Agent 调用 `gh` / `glab` / API 或对应平台 Skill 完成）。历史 Go/Claude 旧实现已从本仓库清退，各专精工作流正按总纲逐步独立落地：目前已完成 [agentic-ui-system](../agentic-ui-system/README.md)、[agentic-admin-spec](../agentic-admin-spec/README.md) 与 [agentic-delivery-planner](../agentic-delivery-planner/README.md)（已冻结至 `v0.4.0`），执行层 4 条独立工作流（[WF-E1](l3-workflows/L3-wf-issue-delivery.md)、[WF-E2](l3-workflows/L3-wf-pr-remediation.md)、[WF-E3](l3-workflows/L3-wf-t4-audit.md)、[WF-E4](l3-workflows/L3-wf-mainline-incident.md)）与测试治理 Skill 正在逐步落地；不能因蓝图存在而推断全部实现已验收完成。
 
 所有专精工作流通过项目根目录的 `ASSETS.md` 交接。这份文件一开始是空的三列表。每个工作流的最后一步调用 `tools/asset_board.py register`，把本次目录登记上去；漏登记则工作流未完成，下游找不到该产出。Issue 清单留在交付计划自己的目录里，由它桥接至目标平台的 Issue 与 CI/CD 流水线。单次执行状态由 ZCode journal 管理，不可重复副作用必须幂等化。真实 ZCode 与目标托管平台验收必须单独记录，不能用文档、单元测试或静态检查替代。

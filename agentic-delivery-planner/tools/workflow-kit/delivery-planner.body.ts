@@ -51,7 +51,7 @@ const scheduleOutPath = `${planDir}/computed-schedule.json`;
 const assetBoardPath = `${projectRoot}/ASSETS.md`;
 
 async function loadPersona(role: string): Promise<string> {
-  const raw = await files.read(`.zcode/agents/${role}.md`);
+  const raw = await files.read(`agents/${role}.md`);
   return stripFrontmatter(raw);
 }
 

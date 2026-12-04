@@ -1,0 +1,190 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentic-ui-system.local/schemas/review-report.schema.json",
+  "title": "盲审与盲测结构化审查报告契约",
+  "description": "校验 ui-system/spec/review-notes/ 下的结构化审查报告：所属阶段、盲审上下文（是否读过作者解释与源码）、逐条 Finding（严重度 / 位置 / 现象 / 证据 / 状态）、未关闭阻塞项计数与证据等级。Gate 4 的结构判定依据，字段口径对齐 blueprint/04-U4治理演化与资产台账规范.md 第三节双阶段盲审协议与 blueprint/05 第 5.2 节证据等级映射。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["stage", "blind_context", "findings", "blocking", "evidence_level"],
+  "properties": {
+    "stage": {
+      "type": "string",
+      "enum": ["P0", "P1", "P2", "P3", "P4", "P5", "P6", "P7", "I0"],
+      "description": "报告所属阶段：P0~P7 对应 blueprint/05 第 3.1 节阶段注册表的 Phase 0~7，I0 对应 iterate 增量解析阶段"
+    },
+    "blind_context": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "盲审上下文声明：证明审查者处于何种隔离状态，第一阶段必须声明未读作者解释与源码",
+      "required": [
+        "phase",
+        "instance_label",
+        "read_author_explanation",
+        "read_source_code",
+        "independent_context"
+      ],
+      "properties": {
+        "phase": {
+          "type": "string",
+          "enum": ["first_take", "trace_counterexample", "fresh_final", "adoption"],
+          "description": "盲审阶段：first_take = 无题解独立感知、trace_counterexample = 还原推导与最强反例核验、fresh_final = 返工后由新实例终审、adoption = 非原作者消费盲测"
+        },
+        "instance_label": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60,
+          "description": "审查实例标签（如 盲审终验·fresh），终审必须使用未看过旧稿的新实例"
+        },
+        "read_author_explanation": {
+          "type": "boolean",
+          "description": "是否已读作者的设计解释；first_take 阶段必须为 false"
+        },
+        "read_source_code": {
+          "type": "boolean",
+          "description": "是否已读组件源码；first_take 阶段必须为 false"
+        },
+        "independent_context": {
+          "type": "boolean",
+          "description": "是否处于与作者、与前一轮盲审隔离的全新上下文；fresh_final 与 adoption 阶段必须为 true"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": { "phase": { "const": "first_take" } },
+            "required": ["phase"]
+          },
+          "then": {
+            "properties": {
+              "read_author_explanation": { "const": false },
+              "read_source_code": { "const": false }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "phase": { "const": "fresh_final" } },
+            "required": ["phase"]
+          },
+          "then": {
+            "properties": { "independent_context": { "const": true } }
+          }
+        }
+      ]
+    },
+    "findings": {
+      "type": "array",
+      "maxItems": 200,
+      "description": "逐条审查发现；阻塞级 Finding 必须交由独立上下文的 confirmer 复现定性（verified / unconfirmed），不得静默降级删除",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["severity", "where", "what", "evidence", "status"],
+        "properties": {
+          "severity": {
+            "type": "string",
+            "enum": ["blocking", "major", "minor", "info"],
+            "description": "严重度：blocking = 阻塞发布，major = 需修复但不阻塞，minor = 建议改进，info = 观察记录"
+          },
+          "where": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 300,
+            "description": "问题位置（文件路径、组件名、页面与视口等可定位描述）"
+          },
+          "what": {
+            "type": "string",
+            "minLength": 4,
+            "maxLength": 600,
+            "description": "问题现象：客观描述观察到的偏差，不写主观评价"
+          },
+          "evidence": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 600,
+            "description": "证据：截图路径、测量数值、对比度计算结果或复现步骤"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["open", "verified", "unconfirmed", "fixed", "waived"],
+            "description": "处理状态：open = 待处理、verified = 复现成立、unconfirmed = 复现不成立、fixed = 已修复、waived = 经批准豁免"
+          }
+        }
+      }
+    },
+    "blocking": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 200,
+      "description": "尚未关闭的阻塞级 Finding 数量；Gate 4 签收要求该值为 0"
+    },
+    "evidence_level": {
+      "type": "string",
+      "enum": ["L-Complete", "E-Complete"],
+      "description": "本次审查所能支撑的证据等级，须按 blueprint/05 第 5.2 节门禁集合推导，不得手工拔高"
+    },
+    "mode": {
+      "type": "string",
+      "enum": ["bootstrap", "iterate"],
+      "description": "所属运行模式"
+    },
+    "tier": {
+      "type": "string",
+      "enum": ["mvb", "standard", "scale"],
+      "description": "所属分级切片"
+    },
+    "date": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+      "description": "审查日期，形如 2026-01-31；与 review-notes 目录名中的 <date> 一致"
+    },
+    "gates_executed": {
+      "type": "array",
+      "maxItems": 10,
+      "uniqueItems": true,
+      "description": "本次审查实际覆盖的门禁编号（0/1/2/2-diff/3/4/5），须如实列出",
+      "items": {
+        "type": "string",
+        "enum": ["0", "1", "2", "2-diff", "3", "4", "5"]
+      }
+    },
+    "gate_replacements": {
+      "type": "array",
+      "maxItems": 10,
+      "description": "被替代验收的门禁及其等价证据（iterate 快车道用 Gate 4 替代验收时必须列出）",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["gate", "replaced_by", "evidence"],
+        "properties": {
+          "gate": {
+            "type": "string",
+            "enum": ["0", "1", "2", "2-diff", "3", "4", "5"]
+          },
+          "replaced_by": {
+            "type": "string",
+            "minLength": 4,
+            "maxLength": 300,
+            "description": "替代验收方式说明"
+          },
+          "evidence": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 400,
+            "description": "替代验收的证据位置"
+          }
+        }
+      }
+    },
+    "artifacts": {
+      "type": "array",
+      "maxItems": 50,
+      "description": "本报告引用的产物路径（截图、报告与样板确认记录），须真实存在",
+      "items": {
+        "type": "string",
+        "minLength": 2,
+        "maxLength": 300
+      }
+    }
+  }
+}

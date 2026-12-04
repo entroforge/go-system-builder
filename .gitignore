@@ -23,6 +23,8 @@ coverage.html
 /temp/
 *.tmp
 *.lock.process
+.artifacts/
+.issue-delivery/
 
 # IDE and editor files
 .idea/
@@ -50,6 +52,8 @@ Thumbs.db
 # Local framework maintenance archives (not reusable template assets)
 /.local/
 
-# ZCode session-local plans and workflow drafts
-/.zcode/plans/
-/.zcode/workflow-drafts/
+# ZCode session-local runtime state, plans, skills, and workflow drafts
+.zcode/
+
+# Local UI system Vue benchmark sandbox (never commit)
+/agentic-ui-system/sandbox/

@@ -45,13 +45,43 @@ DELIVERY_PLAN_ASSET_SUMMARY = (
 )
 DELIVERY_PLAN_ASSET_PATH = "docs/03-delivery-plan"
 
+# Optional envelope extension fields (purely additive & backward compatible).
+# They are emitted into the hidden `<!-- issue-envelope -->` payload ONLY when the
+# source issue actually carries them, so issues authored under the previous schema
+# keep a byte-identical envelope. The visible 5-section body is never affected.
+OPTIONAL_ENVELOPE_FIELDS = ("docs_anchors", "acceptance_criteria")
+
+
+def _optional_envelope_payload(issue: dict[str, Any]) -> dict[str, Any]:
+    """Collect the optional envelope contribution of a source issue.
+
+    A field is contributed only when the source issue provides it (the key is
+    present and its value is not None). The source payload is preserved verbatim
+    so downstream consumers receive the exact same anchors / acceptance criteria.
+    """
+    payload: dict[str, Any] = {}
+    for field in OPTIONAL_ENVELOPE_FIELDS:
+        if field not in issue:
+            continue
+        value = issue[field]
+        if value is None:
+            continue
+        payload[field] = value
+    return payload
+
 
 def render_issue_body(
     issue: dict[str, Any],
     plan_version: str,
     ref_map: dict[str, str],
 ) -> str:
-    """Deterministically render the slim 5-section coder-facing Issue body + hidden issue-envelope trailer."""
+    """Deterministically render the slim 5-section coder-facing Issue body + hidden issue-envelope trailer.
+
+    The visible body keeps exactly the 5 sections. The hidden envelope carries the
+    legacy orchestrator metadata plus the optional `docs_anchors` /
+    `acceptance_criteria` payload, which is emitted only when the source issue
+    provides those fields (backward compatible: legacy issues render unchanged).
+    """
     plan_key = issue["plan_key"]
     tier = issue.get("difficulty_tier", "T2")
     risk_tags = issue.get("risk_tags") or []
@@ -97,6 +127,10 @@ def render_issue_body(
         "human_gates": human_gates,
         "write_paths": issue.get("write_paths") or [],
     }
+    # Purely additive envelope extension: the optional fields are appended after
+    # the legacy keys (keeping the legacy key order untouched) and only when the
+    # source issue provides them.
+    envelope.update(_optional_envelope_payload(issue))
     envelope_json = json.dumps(envelope, ensure_ascii=False, indent=2)
 
     return (

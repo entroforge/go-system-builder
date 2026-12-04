@@ -25,7 +25,7 @@ CORE_FILE = KIT_DIR / "delivery-route-core.ts"
 TARGETS = [
     (
         KIT_DIR / "delivery-planner.body.ts",
-        ROOT / ".zcode" / "workflows" / "delivery-planner.dwf.ts",
+        ROOT / "workflows" / "delivery-planner.dwf.ts",
     ),
 ]
 

@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "WF-E1 Repair Contract",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "plan_key",
+    "investigation_round",
+    "verdict",
+    "root_cause",
+    "docs_anchor_refs",
+    "evidence_refs",
+    "minimal_fix_scope",
+    "reverify_command"
+  ],
+  "properties": {
+    "plan_key": {
+      "type": "string",
+      "pattern": "^[A-Z0-9]+-[A-Z0-9-]+$"
+    },
+    "investigation_round": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2
+    },
+    "verdict": {
+      "type": "string",
+      "enum": [
+        "implementation_defect",
+        "design_defect",
+        "environment_blocker",
+        "false_positive"
+      ]
+    },
+    "root_cause": {
+      "type": "string",
+      "minLength": 1
+    },
+    "docs_anchor_refs": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "evidence_refs": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "minimal_fix_scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["allowed_files", "required_behavior", "do_not_touch"],
+      "properties": {
+        "allowed_files": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "required_behavior": {
+          "type": "string",
+          "minLength": 1
+        },
+        "do_not_touch": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "reverify_command": {
+      "type": "string",
+      "minLength": 1
+    },
+    "dcr_path": {
+      "type": "string",
+      "minLength": 1
+    }
+  }
+}

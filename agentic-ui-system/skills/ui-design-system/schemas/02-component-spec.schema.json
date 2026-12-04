@@ -1,0 +1,542 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentic-ui-system.local/schemas/02-component-spec.schema.json",
+  "title": "U3 组件契约与全状态矩阵",
+  "description": "校验 ui-system/spec/02-component-spec.json：组件分层 API（Props/Events/Slots/ARIA）、11 态全状态矩阵、四角色声量滑块、Props 预算、显式规则、依赖边界与写入路径，以及黄金配方层。Gate 2 与 Gate 2-Diff 的结构判定依据，字段口径对齐 blueprint/03-U3Vue3组件架构与表面体验规范.md 第一、三、四节。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "project_name",
+    "tier",
+    "surfaces",
+    "intensity_matrix",
+    "components",
+    "recipes"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "2.0",
+      "description": "契约版本号；当前固定为 2.0"
+    },
+    "project_name": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 64,
+      "pattern": "^[\\w\\u4e00-\\u9fff][\\w\\u4e00-\\u9fff .-]{1,63}$",
+      "description": "项目唯一名称，必须与 00-design-constitution.json 一致"
+    },
+    "tier": {
+      "type": "string",
+      "enum": ["mvb", "standard", "scale"],
+      "description": "分级切片：mvb = 6 个核心组件、standard = 12~15 个生存基线槽位、scale = 填满 15 槽位并追加 L4 表面壳"
+    },
+    "surfaces": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 3,
+      "uniqueItems": true,
+      "description": "本组件库覆盖的接触面清单，必须与 00-design-constitution.json 的 surfaces 一致",
+      "items": {
+        "type": "string",
+        "enum": ["marketing", "portal", "workspace"]
+      }
+    },
+    "intensity_matrix": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "表达强度三级衰减矩阵：每一档的装饰权限、内容面积下限与拦截红线",
+      "required": ["expressive", "transitional", "productive"],
+      "properties": {
+        "expressive": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Level 1 高表现力层（营销展示面）",
+          "required": ["allowed_decorations", "content_area_min_percent", "red_lines"],
+          "properties": {
+            "allowed_decorations": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 10,
+              "items": { "type": "string", "minLength": 2, "maxLength": 100 }
+            },
+            "content_area_min_percent": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100,
+              "description": "内容区面积下限（%）；expressive 档允许低值"
+            },
+            "red_lines": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 10,
+              "items": { "type": "string", "minLength": 4, "maxLength": 200 }
+            }
+          }
+        },
+        "transitional": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Level 2 过渡导览层（门户导览面）",
+          "required": ["allowed_decorations", "content_area_min_percent", "red_lines"],
+          "properties": {
+            "allowed_decorations": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 10,
+              "items": { "type": "string", "minLength": 2, "maxLength": 100 }
+            },
+            "content_area_min_percent": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100,
+              "description": "内容区面积下限（%）；transitional 档须明显高于 expressive"
+            },
+            "red_lines": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 10,
+              "items": { "type": "string", "minLength": 4, "maxLength": 200 }
+            }
+          }
+        },
+        "productive": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Level 3 高密度生产力与高后果操作层（工作台面）；装饰退场，内容、条款与操作占主",
+          "required": ["allowed_decorations", "content_area_min_percent", "red_lines"],
+          "properties": {
+            "allowed_decorations": {
+              "type": "array",
+              "minItems": 0,
+              "maxItems": 10,
+              "items": { "type": "string", "minLength": 2, "maxLength": 100 }
+            },
+            "content_area_min_percent": {
+              "type": "integer",
+              "minimum": 85,
+              "maximum": 100,
+              "description": "内容区面积下限（%）；productive 档必须 ≥ 85"
+            },
+            "red_lines": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 10,
+              "items": { "type": "string", "minLength": 4, "maxLength": 200 }
+            }
+          }
+        }
+      }
+    },
+    "components": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 200,
+      "description": "组件契约清单；每个组件必须逐项声明 Props/Events/Slots/ARIA、11 态矩阵、四角色声量、Props 预算、显式规则、依赖与写入路径",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "layer",
+          "slot",
+          "props",
+          "events",
+          "slots",
+          "aria",
+          "states",
+          "role_volume",
+          "props_budget",
+          "rules",
+          "dependencies",
+          "write_path"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^Ui[A-Z][A-Za-z0-9]*$",
+            "description": "组件名，统一 Ui* 前缀，避免与原生标签或第三方库冲突"
+          },
+          "layer": {
+            "type": "string",
+            "enum": ["L0", "L1", "L2", "L3", "L4"],
+            "description": "组件分层：L0 亚原子变量、L1 原子控件、L2 反馈与状态、L3 组合控件、L4 表面布局壳"
+          },
+          "slot": {
+            "type": "string",
+            "enum": [
+              "Button",
+              "Input",
+              "Select",
+              "Checkbox",
+              "Switch",
+              "FormField",
+              "Card",
+              "Panel",
+              "Badge",
+              "Tag",
+              "Table",
+              "Tabs",
+              "Modal",
+              "ConfirmDialog",
+              "Drawer",
+              "Dropdown",
+              "Tooltip",
+              "Alert",
+              "Toast",
+              "EmptyState",
+              "ErrorState",
+              "UnknownState",
+              "Skeleton",
+              "Spinner",
+              "Surface"
+            ],
+            "description": "生存基线槽位归属（15 个槽位的具体落点）；Surface 表示 L4 表面布局壳"
+          },
+          "props": {
+            "type": "array",
+            "maxItems": 30,
+            "description": "对外 Props 契约；必须使用严格联合类型，禁止 Record<string, any> 逃逸",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name", "ts_type", "required", "description"],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "pattern": "^[a-z][A-Za-z0-9]*$",
+                  "description": "Prop 名；外观统一 variant、尺寸统一 size、浮层显隐统一 v-model:open、表达强度统一 intensity"
+                },
+                "ts_type": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200,
+                  "description": "TypeScript 类型表达式（联合类型写法），如 'sm' | 'md' | 'lg'"
+                },
+                "required": {
+                  "type": "boolean",
+                  "description": "是否必填；新增 Prop 必须可选且默认值不改变既有行为"
+                },
+                "default": {
+                  "type": ["string", "null"],
+                  "maxLength": 200,
+                  "description": "默认值文本描述；无默认值时为 null"
+                },
+                "description": {
+                  "type": "string",
+                  "minLength": 2,
+                  "maxLength": 300,
+                  "description": "Prop 用途说明（TS 表达不了的使用语境）"
+                }
+              }
+            }
+          },
+          "events": {
+            "type": "array",
+            "maxItems": 20,
+            "description": "对外事件契约与载荷类型",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name", "payload", "description"],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "pattern": "^[a-z][A-Za-z0-9:]*$",
+                  "description": "事件名；双向绑定统一 v-model / update:xxx"
+                },
+                "payload": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200,
+                  "description": "事件载荷类型"
+                },
+                "description": {
+                  "type": "string",
+                  "minLength": 2,
+                  "maxLength": 300,
+                  "description": "事件触发时机说明"
+                }
+              }
+            }
+          },
+          "slots": {
+            "type": "array",
+            "maxItems": 20,
+            "description": "插槽契约：默认插槽、具名插槽与作用域插槽",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name", "description", "scoped"],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "pattern": "^[a-z][A-Za-z0-9-]*$",
+                  "description": "插槽名；默认插槽固定为 default"
+                },
+                "description": {
+                  "type": "string",
+                  "minLength": 2,
+                  "maxLength": 300,
+                  "description": "插槽用途说明"
+                },
+                "scoped": {
+                  "type": "boolean",
+                  "description": "是否为作用域插槽（暴露作用域参数）"
+                }
+              }
+            }
+          },
+          "aria": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "无障碍契约：角色、ARIA 属性、键盘交互与可见焦点环",
+            "required": ["role", "aria_attributes", "keyboard_contract", "focus_visible_ring"],
+            "properties": {
+              "role": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 60,
+                "description": "WAI-ARIA 角色，如 button、dialog、table"
+              },
+              "aria_attributes": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 20,
+                "items": { "type": "string", "pattern": "^aria-[a-z]+$" },
+                "description": "必须暴露的 ARIA 属性集合"
+              },
+              "keyboard_contract": {
+                "type": "string",
+                "minLength": 4,
+                "maxLength": 500,
+                "description": "键盘交互契约：焦点陷阱、方向键、ESC 关闭与焦点恢复行为"
+              },
+              "focus_visible_ring": {
+                "type": "boolean",
+                "description": "是否强制可见焦点环；可聚焦组件必须为 true，严禁 outline: none 且无替代焦点态"
+              }
+            }
+          },
+          "states": {
+            "type": "array",
+            "minItems": 11,
+            "maxItems": 11,
+            "uniqueItems": true,
+            "description": "全状态矩阵，必须恰好 11 项且与状态枚举一一对应；不适用项必须写明 not_applicable 理由，严禁静默省略",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name", "applicable", "behavior", "not_applicable_reason"],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "enum": [
+                    "default",
+                    "hover",
+                    "focus-visible",
+                    "active",
+                    "disabled",
+                    "loading",
+                    "error",
+                    "empty",
+                    "unknown",
+                    "rejection",
+                    "overflow"
+                  ],
+                  "description": "状态名；unknown = 弱网/超时结果未明，rejection = 拒绝/取消入口并列，overflow = 超长文本"
+                },
+                "applicable": {
+                  "type": "boolean",
+                  "description": "该状态是否适用于本组件"
+                },
+                "behavior": {
+                  "type": "string",
+                  "minLength": 4,
+                  "maxLength": 500,
+                  "description": "该状态下的强制行为、视觉与反黑产要求"
+                },
+                "not_applicable_reason": {
+                  "type": ["string", "null"],
+                  "minLength": 4,
+                  "maxLength": 300,
+                  "description": "不适用理由；applicable 为 false 时必须非空，为 true 时填 null"
+                }
+              },
+              "allOf": [
+                {
+                  "if": {
+                    "properties": { "applicable": { "const": false } },
+                    "required": ["applicable"]
+                  },
+                  "then": {
+                    "properties": {
+                      "not_applicable_reason": {
+                        "type": "string",
+                        "minLength": 4,
+                        "maxLength": 300
+                      }
+                    }
+                  }
+                },
+                {
+                  "if": {
+                    "properties": { "applicable": { "const": true } },
+                    "required": ["applicable"]
+                  },
+                  "then": {
+                    "properties": { "not_applicable_reason": { "type": "null" } }
+                  }
+                }
+              ]
+            }
+          },
+          "role_volume": {
+            "type": "array",
+            "minItems": 4,
+            "maxItems": 4,
+            "description": "四角色声量滑块：归属（签名/标识）、性格（图形/主视觉）、阅读（正文/数据/条款）、行动（主次按钮），每角色 1~5 分；同屏至多 1 个角色占据 5 分",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["role", "score"],
+              "properties": {
+                "role": {
+                  "type": "string",
+                  "enum": ["identity", "personality", "reading", "action"],
+                  "description": "角色：identity = 归属、personality = 性格、reading = 阅读、action = 行动"
+                },
+                "score": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 5,
+                  "description": "该角色的声量分值（1~5）"
+                }
+              }
+            }
+          },
+          "props_budget": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Props 预算声明：软上限 L1 ≤ 8、L3 ≤ 12（不含原生透传）；超限只告警，必须在 rules 中写明理由与拆分计划，缺说明判硬违规",
+            "required": ["limit", "current", "over_limit"],
+            "properties": {
+              "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 30,
+                "description": "本组件适用的 Props 软上限"
+              },
+              "current": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 30,
+                "description": "当前对外 Props 数量"
+              },
+              "over_limit": {
+                "type": "boolean",
+                "description": "是否已超限；为 true 时 rules 必须给出理由与拆分计划"
+              }
+            }
+          },
+          "rules": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 5,
+            "description": "组件内建隐性红线（对应 @rules JSDoc，1~3 条）；超 Props 预算时必须在此写明理由与拆分计划",
+            "items": {
+              "type": "string",
+              "minLength": 4,
+              "maxLength": 400
+            }
+          },
+          "dependencies": {
+            "type": "array",
+            "maxItems": 20,
+            "description": "依赖声明：底层 Headless 原语仅限组件库内部使用，业务消费仓不得直接依赖",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name", "kind", "note"],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 120,
+                  "description": "依赖名（包名或内部组件名）"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": ["headless", "internal", "token", "external", "runtime"],
+                  "description": "依赖类型：headless = 底层无头原语、internal = 内部组件、token = Token 资产、external = 外部库、runtime = 运行时能力"
+                },
+                "note": {
+                  "type": "string",
+                  "minLength": 2,
+                  "maxLength": 300,
+                  "description": "依赖用途与边界说明"
+                }
+              }
+            }
+          },
+          "write_path": {
+            "type": "string",
+            "pattern": "^src/components/Ui[A-Za-z0-9]+/$",
+            "description": "组件写入路径，相对组件库目录根；必须是扁平同置目录（最多 2 层）"
+          }
+        }
+      }
+    },
+    "recipes": {
+      "type": "array",
+      "maxItems": 50,
+      "description": "黄金配方层：高频业务页面片段的标准拼装范例，是下游 Agent 的抄写参照物",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "description", "write_path", "components", "surface", "use_case"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[A-Za-z][A-Za-z0-9-]*$",
+            "description": "配方名，如 filter-list-page、high-consequence-confirm-flow"
+          },
+          "description": {
+            "type": "string",
+            "minLength": 4,
+            "maxLength": 400,
+            "description": "配方用途说明"
+          },
+          "write_path": {
+            "type": "string",
+            "pattern": "^src/recipes/[A-Za-z0-9._/-]+$",
+            "description": "配方写入路径，相对组件库目录根；唯一配方层为 src/recipes/"
+          },
+          "components": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 30,
+            "uniqueItems": true,
+            "description": "配方引用的组件名集合",
+            "items": {
+              "type": "string",
+              "pattern": "^Ui[A-Z][A-Za-z0-9]*$"
+            }
+          },
+          "surface": {
+            "type": "string",
+            "enum": ["marketing", "portal", "workspace"],
+            "description": "配方适用的接触面"
+          },
+          "use_case": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 300,
+            "description": "典型使用场景"
+          }
+        }
+      }
+    }
+  }
+}

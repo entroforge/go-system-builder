@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "WF-E1 Delivery Receipt",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "status",
+    "plan_key",
+    "issue_ref",
+    "claim_ref",
+    "branch",
+    "slot_id",
+    "artifacts_dir",
+    "cleanup"
+  ],
+  "properties": {
+    "status": {
+      "type": "string",
+      "enum": ["pr_opened", "wait_human", "blocked", "blocked::design"]
+    },
+    "plan_key": {
+      "type": "string",
+      "pattern": "^[A-Z0-9]+-[A-Z0-9-]+$"
+    },
+    "issue_ref": { "type": "string", "minLength": 1 },
+    "claim_ref": { "type": "string", "minLength": 1 },
+    "branch": { "type": "string", "minLength": 1 },
+    "slot_id": { "type": "integer", "minimum": 0 },
+    "artifacts_dir": { "type": "string", "minLength": 1 },
+    "pr_url": { "type": "string", "minLength": 1 },
+    "reason": { "type": "string" },
+    "cleanup": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "runtime_released",
+        "ports_released",
+        "database_released",
+        "worktree_status"
+      ],
+      "properties": {
+        "runtime_released": { "type": "boolean" },
+        "ports_released": { "type": "boolean" },
+        "database_released": { "type": "boolean" },
+        "worktree_status": {
+          "type": "string",
+          "enum": ["removed", "preserved", "not_created"]
+        }
+      }
+    }
+  }
+}

@@ -30,12 +30,13 @@
 | asset | summary | path |
 | --- | --- | --- |
 | foundation | System charter, context map, architecture ADRs and shared contracts | docs/01-foundation |
-| ui-system | Visual language, three-tier DTCG tokens and Vue 3 component library | packages/ui-system |
+| ui-spec | UI design constitution, visual language, tokens and review evidence | ui-system/spec |
+| component-library | Vue 3 components, recipes, registry and governance ledgers | ui-system/components |
 | catalog-spec | Catalog subsystem full design, DDL/API contracts and 6-state prototype | docs/02-subsystems/catalog |
 | delivery-plan | Wave 1 issues DAG, auto-derived execution profiles and rendered previews | docs/03-delivery-plan |
 ```
 
-- **登记即完成**：每个工作流的最后一步必须调用确定性脚本 `tools/asset_board.py register` 将本次产出目录登记上板。未登记即视为工作流未完成，下游只认看板索引，不盲扫仓库猜测路径。
+- **登记即完成**：每个工作流的最后一步必须调用其包内确定性脚本将本次产出目录登记上板；`agentic-ui-system` 使用 `${skillRoot}/scripts/asset_board.py register`，其他工作流继续使用 `tools/asset_board.py register`。未登记即视为工作流未完成，下游只认看板索引，不盲扫仓库猜测路径。
 
 ## 3. `docs/` 权威事实源编排与演进台阶
 
@@ -162,7 +163,7 @@ docs/
 
 1. **独立目录与零运行态耦合**：独立维护自身蓝图、角色抽象、Schema 与工作流脚本，不共享其他工作流的 run、journal 或内存状态；
 2. **产出可锚定的权威规格**：输出的 `docs/` 正文必须具备稳定 Markdown 标题锚点（`#section-slug`），并显式声明演进台阶与明确不做清单（`outOfScopeList`）；
-3. **收尾强制上板**：工作流结束前通过 `tools/asset_board.py register` 将产出目录登记至 `ASSETS.md`；
+3. **收尾强制上板**：工作流结束前通过包内资产看板脚本（UI 为 `${skillRoot}/scripts/asset_board.py`，其他套件为 `tools/asset_board.py`）将产出目录登记至 `ASSETS.md`；
 4. **自带确定性门禁与独立只读审查**：内部结构规则由零 Token 脚本校验，语义质量由独立只读 Reviewer/Auditor 背书；
 5. **显式声明外部契约依赖**：清晰列出所消费的共享契约、跨子系统事件/接口与 UI 组件引用，确保 `delivery-auditor` 的 C1–C8 审计可直接核验。
 

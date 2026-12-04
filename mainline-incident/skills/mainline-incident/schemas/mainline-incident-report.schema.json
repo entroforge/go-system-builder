@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "WF-E4 Mainline Incident Report",
+  "type": "object",
+  "additionalProperties": true,
+  "required": [
+    "incidentId",
+    "status",
+    "phase",
+    "slot",
+    "reproduction",
+    "approvals",
+    "sideEffects",
+    "artifacts",
+    "summary"
+  ],
+  "properties": {
+    "incidentId": { "type": "string", "minLength": 1 },
+    "status": {
+      "type": "string",
+      "enum": ["completed", "wait_human", "blocked", "flake_governance", "revert_pr_opened", "defect_issue_opened"]
+    },
+    "phase": { "type": "string", "minLength": 1 },
+    "slot": {
+      "type": "object",
+      "required": ["id", "released"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "released": { "type": "boolean" },
+        "releaseError": { "type": "string" }
+      }
+    },
+    "reproduction": {
+      "type": "object",
+      "required": ["classification", "evidenceRefs"],
+      "properties": {
+        "classification": { "type": "string", "enum": ["stable_failure", "new_flake", "known_flake", "infra_flake", "blocked"] },
+        "evidenceRefs": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "culpritReportPath": { "type": "string" },
+    "revertPlan": { "type": "object" },
+    "revertPr": { "type": "object" },
+    "defectIssue": { "type": "object" },
+    "governanceIssue": { "type": "object" },
+    "approvals": { "type": "array", "items": { "type": "object" } },
+    "sideEffects": { "type": "array", "items": { "type": "object" } },
+    "artifacts": { "type": "array", "items": { "type": "string" } },
+    "summary": { "type": "string", "minLength": 1 }
+  }
+}

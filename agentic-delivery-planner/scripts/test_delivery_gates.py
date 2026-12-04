@@ -26,10 +26,69 @@ import validate_delivery_plan as vdp  # noqa: E402
 
 EXPECTED_ASSET_SUMMARY = "Issues DAG, auto-derived execution profiles, and rendered previews for this wave"
 
+# The visible coder-facing body must keep exactly these 5 sections.
+EXPECTED_VISIBLE_SECTIONS = [
+    "## 1. 任务目标与切片边界",
+    "## 2. 权威设计锚点（单一事实源，禁止猜测）",
+    "## 3. 代码边界（`write_paths` 与禁止区）",
+    "## 4. 依赖与关联",
+    "## 5. 可机验验收标准与绑定验证命令",
+]
+
+# Legacy (pre-extension) envelope keys, in their historical order.
+LEGACY_ENVELOPE_KEYS = [
+    "plan_key",
+    "plan_version",
+    "subsystem_id",
+    "slice_type",
+    "difficulty_tier",
+    "estimated_scope",
+    "risk_tags",
+    "required_blocks",
+    "human_gates",
+    "write_paths",
+]
+
+ENVELOPE_MARKER = "<!-- issue-envelope"
+
 
 def _write_json(path: Path, data: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _split_rendered_body(body: str) -> tuple[str, dict]:
+    """Split a rendered Issue body into (visible 5-section body, parsed envelope payload)."""
+    if ENVELOPE_MARKER not in body:
+        raise AssertionError(f"渲染正文缺少隐藏信封: {body[:200]!r}")
+    visible, trailer = body.split(ENVELOPE_MARKER, 1)
+    payload = trailer.rsplit("-->", 1)[0].strip()
+    return visible, json.loads(payload)
+
+
+def _visible_sections(visible: str) -> list[str]:
+    """Return the visible '## ' headings of the coder-facing body (in order)."""
+    return [line.strip() for line in visible.splitlines() if line.startswith("## ")]
+
+
+def _legacy_issue_payload() -> dict:
+    """An issue authored under the previous schema: no docs_anchors / acceptance_criteria."""
+    return {
+        "plan_key": "CAT-01",
+        "milestone_id": "M1-L1a",
+        "subsystem_id": "catalog",
+        "slice_type": "steel_thread",
+        "estimated_scope": "M",
+        "difficulty_tier": "T3",
+        "risk_tags": ["state_machine"],
+        "required_blocks": ["worktree_build", "fast_check"],
+        "human_gates": [],
+        "summary": "打通商品核心表、最小 API 与烟雾测试。",
+        "out_of_scope": ["多规格 SKU"],
+        "depends_on": [],
+        "related_to": [],
+        "write_paths": ["internal/catalog/core/"],
+    }
 
 
 def _build_valid_fixture(root: Path, published: bool = False, register_plan: bool = True) -> None:
@@ -236,6 +295,102 @@ class DeliveryPlannerTest(unittest.TestCase):
             self.assertIn("<!-- issue-envelope", rendered)
             self.assertIn('"difficulty_tier": "T4"', rendered)
             self.assertIn("security_migration_audit", rendered)
+
+    # ------------------------------------------------------------------
+    # issue-envelope 纯增量扩展：可选字段 docs_anchors / acceptance_criteria
+    # ------------------------------------------------------------------
+    def test_render_envelope_omits_optional_fields_for_legacy_issue(self) -> None:
+        """旧 issue（无新字段）→ envelope 不含 docs_anchors / acceptance_criteria，旧行为不变。"""
+        body = pub.render_issue_body(_legacy_issue_payload(), "1.0.0", {})
+        visible, envelope = _split_rendered_body(body)
+
+        self.assertNotIn("docs_anchors", envelope)
+        self.assertNotIn("acceptance_criteria", envelope)
+        # 旧字段及其顺序完全不变（向后兼容）
+        self.assertEqual(list(envelope.keys()), LEGACY_ENVELOPE_KEYS)
+        # 可见正文仍是可解析的 5 区块
+        self.assertEqual(_visible_sections(visible), EXPECTED_VISIBLE_SECTIONS)
+
+    def test_render_envelope_treats_explicit_null_optional_fields_as_absent(self) -> None:
+        """显式 None 视为未提供，不得写入 envelope。"""
+        issue = _legacy_issue_payload()
+        issue["docs_anchors"] = None
+        issue["acceptance_criteria"] = None
+        _, envelope = _split_rendered_body(pub.render_issue_body(issue, "1.0.0", {}))
+
+        self.assertNotIn("docs_anchors", envelope)
+        self.assertNotIn("acceptance_criteria", envelope)
+        self.assertEqual(list(envelope.keys()), LEGACY_ENVELOPE_KEYS)
+
+    def test_render_envelope_preserves_optional_fields_when_provided(self) -> None:
+        """新 issue（有字段）→ envelope 完整保留新字段，且正文仍可解析。"""
+        issue = _legacy_issue_payload()
+        anchors = [
+            "docs/02-subsystems/catalog/SPEC.md#ddl",
+            "docs/02-subsystems/catalog/SPEC.md#state-commands",
+        ]
+        criteria = [
+            {
+                "id": "AC-1",
+                "description": "创建并读取商品成功",
+                "verify_type": "unit",
+                "command": "go test ./internal/catalog/core/...",
+            },
+            {
+                "id": "AC-2",
+                "description": "列表页筛选端到端通过",
+                "verify_type": "e2e",
+                "command": "pnpm --filter web exec playwright test catalog.spec.ts",
+            },
+        ]
+        issue["docs_anchors"] = anchors
+        issue["acceptance_criteria"] = criteria
+
+        body = pub.render_issue_body(issue, "1.0.0", {})
+        visible, envelope = _split_rendered_body(body)
+
+        # 新字段逐字段完整保留（不做任何裁剪 / 改写）
+        self.assertEqual(envelope["docs_anchors"], anchors)
+        self.assertEqual(envelope["acceptance_criteria"], criteria)
+        # 旧字段与顺序保持不变，新字段追加在尾部
+        self.assertEqual(
+            list(envelope.keys()),
+            LEGACY_ENVELOPE_KEYS + ["docs_anchors", "acceptance_criteria"],
+        )
+        # 可见正文仍是可解析的 5 区块，且未泄漏新字段
+        self.assertEqual(_visible_sections(visible), EXPECTED_VISIBLE_SECTIONS)
+        self.assertIn("playwright test catalog.spec.ts", visible)
+        self.assertNotIn("issue-envelope", visible)
+
+    def test_publish_dry_run_renders_extended_envelope_end_to_end(self) -> None:
+        """Dry-Run 真实链路：渲染文件里的信封含新字段，正文仍可解析。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _build_valid_fixture(root, published=False)
+            code, res = pub.publish_plan(root, apply=False)
+            self.assertEqual(code, 0)
+            self.assertEqual(res["status"], "dry_run_ok")
+
+            rendered = (
+                root / "docs/03-delivery-plan/rendered-issues/CAT-01.md"
+            ).read_text(encoding="utf-8")
+            visible, envelope = _split_rendered_body(rendered)
+
+            self.assertEqual(
+                envelope["docs_anchors"],
+                ["docs/02-subsystems/catalog/SPEC.md#ddl"],
+            )
+            self.assertEqual(len(envelope["acceptance_criteria"]), 1)
+            self.assertEqual(envelope["acceptance_criteria"][0]["id"], "AC-1")
+            self.assertEqual(
+                envelope["acceptance_criteria"][0]["command"],
+                "go test ./internal/catalog/core/...",
+            )
+            self.assertEqual(
+                list(envelope.keys()),
+                LEGACY_ENVELOPE_KEYS + ["docs_anchors", "acceptance_criteria"],
+            )
+            self.assertEqual(_visible_sections(visible), EXPECTED_VISIBLE_SECTIONS)
 
     def test_publish_apply_is_idempotent_across_reruns(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -463,7 +618,7 @@ class DeliveryPlannerTest(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             fake_root = Path(tmp)
-            wf_dir = fake_root / ".zcode" / "workflows"
+            wf_dir = fake_root / "workflows"
             wf_dir.mkdir(parents=True, exist_ok=True)
             (wf_dir / "bad.dwf.ts").write_text(
                 'const x = await world.run("python3", ["../tools/asset_board.py", "register"]);\n',
