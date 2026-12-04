@@ -11,9 +11,12 @@ from pathlib import Path
 
 
 SKILL_ROOT = Path(__file__).resolve().parents[1]
-MODULE_ROOT = Path(__file__).resolve().parents[2]
-REPO_ROOT = Path(__file__).resolve().parents[3]
+MODULE_ROOT = Path(__file__).resolve().parents[3]
+REPO_ROOT = Path(__file__).resolve().parents[4]
 BUILD = SKILL_ROOT / "tools" / "workflow-kit" / "build.py"
+WORKFLOW_SKILLS = ("mainline-incident-git-collaboration",)
+GLOBAL_SIBLING_SKILLS = ("git-branch-governance", "issue-forge-cli")
+IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc", ".pytest_cache")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -36,7 +39,29 @@ def main(argv: list[str] | None = None) -> int:
         shutil.rmtree(skill_dest)
 
     skill_dest.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(SKILL_ROOT, skill_dest, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    shutil.copytree(SKILL_ROOT, skill_dest, ignore=IGNORE)
+
+    installed_workflow_skills: list[Path] = []
+    for name in WORKFLOW_SKILLS:
+        source = SKILL_ROOT.parent / name
+        if not source.is_dir():
+            print(f"[ERROR] 缺少工作流专属 Skill：{source}", file=sys.stderr)
+            return 1
+        dest = target / ".agents" / "skills" / name
+        if dest.exists():
+            shutil.rmtree(dest)
+        shutil.copytree(source, dest, ignore=IGNORE)
+        installed_workflow_skills.append(dest)
+
+    for name in GLOBAL_SIBLING_SKILLS:
+        dest = target / ".agents" / "skills" / name
+        if dest.exists() or dest.is_symlink():
+            continue
+        source = REPO_ROOT / "skills" / name
+        if not source.is_dir():
+            source = SKILL_ROOT.parent / name
+        if source.is_dir():
+            shutil.copytree(source, dest, ignore=IGNORE)
 
     workflow_out = target / ".zcode" / "workflows" / "mainline-incident.dwf.ts"
     result = subprocess.run(
@@ -60,6 +85,8 @@ def main(argv: list[str] | None = None) -> int:
                 handle.write("/.zcode/\n")
 
     print(f"Installed skill: {skill_dest}")
+    for wf_skill in installed_workflow_skills:
+        print(f"Installed workflow skill: {wf_skill}")
     print(f"Generated workflow: {workflow_out}")
     return 0
 

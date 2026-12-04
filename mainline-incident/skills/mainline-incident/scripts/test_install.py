@@ -27,6 +27,9 @@ class InstallTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             skill = target / ".agents" / "skills" / "mainline-incident"
             self.assertTrue((skill / "SKILL.md").exists())
+            self.assertTrue((target / ".agents" / "skills" / "mainline-incident-git-collaboration" / "SKILL.md").exists())
+            self.assertTrue((target / ".agents" / "skills" / "git-branch-governance" / "SKILL.md").exists())
+            self.assertTrue((target / ".agents" / "skills" / "issue-forge-cli" / "SKILL.md").exists())
             self.assertTrue((skill / "references" / "personas" / "e4-culprit-finder.md").exists())
             self.assertTrue((skill / "references" / "blueprint" / "L3-wf-mainline-incident.md").exists())
             workflow = target / ".zcode" / "workflows" / "mainline-incident.dwf.ts"

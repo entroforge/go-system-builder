@@ -15,6 +15,9 @@ PACKAGE_ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = PACKAGE_ROOT.parents[1]
 WORKSPACE_ROOT = PACKAGE_ROOT.parents[2]
 BUILDER = PACKAGE_ROOT / "tools" / "workflow-kit" / "build.py"
+WORKFLOW_SKILLS = ("pr-remediation-git-collaboration",)
+GLOBAL_SIBLING_SKILLS = ("git-branch-governance", "issue-forge-cli")
+IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc", ".pytest_cache")
 
 
 def install(target: Path, force: bool = False, ignore_zcode: bool = False) -> dict:
@@ -30,8 +33,31 @@ def install(target: Path, force: bool = False, ignore_zcode: bool = False) -> di
         PACKAGE_ROOT,
         skill_target,
         dirs_exist_ok=force,
-        ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".pytest_cache"),
+        ignore=IGNORE,
     )
+
+    installed_workflow_skills: list[str] = []
+    for name in WORKFLOW_SKILLS:
+        source = PACKAGE_ROOT.parent / name
+        if not source.is_dir():
+            raise ValueError(f"missing workflow collaboration skill: {source}")
+        dest = target / ".agents" / "skills" / name
+        if dest.exists() and force:
+            shutil.rmtree(dest)
+        shutil.copytree(source, dest, dirs_exist_ok=force, ignore=IGNORE)
+        installed_workflow_skills.append(str(dest))
+
+    ensured_global_skills: list[str] = []
+    for name in GLOBAL_SIBLING_SKILLS:
+        dest = target / ".agents" / "skills" / name
+        if dest.exists() or dest.is_symlink():
+            continue
+        source = WORKSPACE_ROOT / "skills" / name
+        if not source.is_dir():
+            source = PACKAGE_ROOT.parent / name
+        if source.is_dir():
+            shutil.copytree(source, dest, ignore=IGNORE)
+            ensured_global_skills.append(str(dest))
 
     workflow_target = target / ".zcode" / "workflows" / "pr-remediation.dwf.ts"
     built = subprocess.run(
@@ -60,6 +86,8 @@ def install(target: Path, force: bool = False, ignore_zcode: bool = False) -> di
         "ok": True,
         "target": str(target),
         "skill_target": str(skill_target),
+        "workflow_skills": installed_workflow_skills,
+        "ensured_global_skills": ensured_global_skills,
         "workflow_target": str(workflow_target),
         "ignore_zcode": ignore_zcode,
     }

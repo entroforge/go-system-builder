@@ -23,10 +23,15 @@ SKILL_ROOT = Path(__file__).resolve().parents[1]
 SKILL_NAME = "issue-delivery"
 WORKFLOW_NAME = "issue-delivery.dwf.ts"
 SHARED_TOOLS = ("json_schema.py", "validate_test_suite.py")
+WORKFLOW_SKILLS = (
+    "issue-delivery-git-collaboration",
+)
 SIBLING_SKILLS = (
     "blackbox-test-governance",
     "slice-implementation",
     "readonly-root-cause-investigation",
+    "git-branch-governance",
+    "issue-forge-cli",
 )
 IGNORE_PATTERNS = shutil.ignore_patterns(
     "__pycache__",
@@ -55,6 +60,7 @@ class InstallConflict(InstallError):
 class InstallResult:
     skill_dir: Path
     workflow: Path
+    installed_workflow_skills: tuple[Path, ...]
     installed_siblings: tuple[Path, ...]
     gitignore_updated: bool
 
@@ -105,6 +111,13 @@ def _shared_tool_source(name: str) -> Path:
     source = resource_root / "tools" / name if resource_root is not None else SKILL_ROOT / "tools" / name
     if not source.is_file():
         raise InstallError(f"缺少共享工具：{source}")
+    return source
+
+
+def _workflow_skill_source(name: str) -> Path:
+    source = SKILL_ROOT.parent / name
+    if not source.is_dir():
+        raise InstallError(f"缺少工作流专属 Skill：{source}")
     return source
 
 
@@ -223,6 +236,7 @@ def install(target: Path, force: bool = False, ignore_zcode: bool = False) -> In
         raise InstallError(f"缺少 workflow 构建器：{builder}")
 
     shared_tools = {name: _shared_tool_source(name) for name in SHARED_TOOLS}
+    workflow_skill_sources = {name: _workflow_skill_source(name) for name in WORKFLOW_SKILLS}
     sibling_sources: dict[str, Path] = {}
     for name in SIBLING_SKILLS:
         sibling_destination = target / ".agents" / "skills" / name
@@ -242,6 +256,7 @@ def install(target: Path, force: bool = False, ignore_zcode: bool = False) -> In
     builder_started = False
     gitignore_write_attempted = False
     gitignore_updated = False
+    installed_workflow_skills: list[tuple[Path, Path | None]] = []
     installed_siblings: list[Path] = []
     succeeded = False
 
@@ -257,6 +272,13 @@ def install(target: Path, force: bool = False, ignore_zcode: bool = False) -> In
         staged_tools.mkdir(parents=True, exist_ok=True)
         for name, source in shared_tools.items():
             shutil.copy2(source, staged_tools / name)
+
+        staged_workflow_skills: dict[str, Path] = {}
+        for name, source in workflow_skill_sources.items():
+            staged_wf_skill = staging / "workflow_skills" / name
+            staged_wf_skill.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copytree(source, staged_wf_skill, ignore=IGNORE_PATTERNS)
+            staged_workflow_skills[name] = staged_wf_skill
 
         staged_siblings: dict[str, Path] = {}
         for name, source in sibling_sources.items():
@@ -281,6 +303,16 @@ def install(target: Path, force: bool = False, ignore_zcode: bool = False) -> In
             skill_backed_up = True
         os.replace(staged_skill, destination)
         skill_installed = True
+
+        for name, staged_wf_skill in staged_workflow_skills.items():
+            wf_destination = target / ".agents" / "skills" / name
+            wf_backup: Path | None = None
+            if wf_destination.exists() or wf_destination.is_symlink():
+                wf_backup = backups / "workflow_skills" / name
+                wf_backup.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(wf_destination, wf_backup)
+            os.replace(staged_wf_skill, wf_destination)
+            installed_workflow_skills.append((wf_destination, wf_backup))
 
         for name, staged_sibling in staged_siblings.items():
             sibling_destination = target / ".agents" / "skills" / name
@@ -309,6 +341,11 @@ def install(target: Path, force: bool = False, ignore_zcode: bool = False) -> In
         for sibling_destination in reversed(installed_siblings):
             _remove_path(sibling_destination)
 
+        for wf_destination, wf_backup in reversed(installed_workflow_skills):
+            _remove_path(wf_destination)
+            if wf_backup is not None and (wf_backup.exists() or wf_backup.is_symlink()):
+                os.replace(wf_backup, wf_destination)
+
         if skill_installed:
             _remove_path(destination)
         if skill_backed_up and skill_backup is not None and skill_backup.exists():
@@ -328,6 +365,7 @@ def install(target: Path, force: bool = False, ignore_zcode: bool = False) -> In
     return InstallResult(
         skill_dir=destination,
         workflow=workflow,
+        installed_workflow_skills=tuple(dest for dest, _ in installed_workflow_skills),
         installed_siblings=tuple(installed_siblings),
         gitignore_updated=gitignore_updated,
     )
@@ -350,6 +388,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     print(f"INSTALLED {result.skill_dir}")
+    for wf_skill in result.installed_workflow_skills:
+        print(f"INSTALLED {wf_skill}")
     print(f"GENERATED {result.workflow}")
     if result.installed_siblings:
         print("ENSURED " + ", ".join(str(path) for path in result.installed_siblings))

@@ -60,10 +60,20 @@ class InstallTests(unittest.TestCase):
         (tools / "json_schema.py").write_text("# fixture json schema\n", encoding="utf-8")
         (tools / "validate_test_suite.py").write_text("# fixture test suite validator\n", encoding="utf-8")
 
+        workflow_skill = self.skill.parent / "issue-delivery-git-collaboration"
+        (workflow_skill / "references").mkdir(parents=True)
+        (workflow_skill / "SKILL.md").write_text(
+            "---\nname: issue-delivery-git-collaboration\ndescription: fixture\n---\n",
+            encoding="utf-8",
+        )
+        (workflow_skill / "references" / "comment-templates.md").write_text("# fixture templates\n", encoding="utf-8")
+
         for name in (
             "blackbox-test-governance",
             "slice-implementation",
             "readonly-root-cause-investigation",
+            "git-branch-governance",
+            "issue-forge-cli",
         ):
             sibling = self.resource / "skills" / name
             sibling.mkdir(parents=True)
@@ -113,16 +123,20 @@ class InstallTests(unittest.TestCase):
     def test_force_reinstalls_issue_delivery_but_preserves_siblings(self) -> None:
         self.assert_success(self.run_installer(self.target))
         issue_marker = self.installed_skill() / "local-marker.txt"
+        wf_collab_marker = self.target / ".agents" / "skills" / "issue-delivery-git-collaboration" / "local-marker.txt"
         sibling_marker = self.target / ".agents" / "skills" / "blackbox-test-governance" / "local-marker.txt"
         issue_marker.write_text("old issue delivery\n", encoding="utf-8")
+        wf_collab_marker.write_text("old workflow collab\n", encoding="utf-8")
         sibling_marker.write_text("local sibling\n", encoding="utf-8")
 
         conflict = self.run_installer(self.target)
         self.assertEqual(conflict.returncode, 2, conflict.stdout + conflict.stderr)
         self.assertEqual(issue_marker.read_text(encoding="utf-8"), "old issue delivery\n")
+        self.assertEqual(wf_collab_marker.read_text(encoding="utf-8"), "old workflow collab\n")
 
         self.assert_success(self.run_installer(self.target, "--force"))
         self.assertFalse(issue_marker.exists())
+        self.assertFalse(wf_collab_marker.exists())
         self.assertEqual(sibling_marker.read_text(encoding="utf-8"), "local sibling\n")
 
     def test_copies_shared_tools_and_missing_sibling_skills(self) -> None:
@@ -136,10 +150,25 @@ class InstallTests(unittest.TestCase):
             (skill / "tools" / "validate_test_suite.py").read_text(encoding="utf-8"),
             "# fixture test suite validator\n",
         )
+        self.assertTrue(
+            (self.target / ".agents" / "skills" / "issue-delivery-git-collaboration" / "SKILL.md").is_file()
+        )
+        self.assertTrue(
+            (
+                self.target
+                / ".agents"
+                / "skills"
+                / "issue-delivery-git-collaboration"
+                / "references"
+                / "comment-templates.md"
+            ).is_file()
+        )
         for name in (
             "blackbox-test-governance",
             "slice-implementation",
             "readonly-root-cause-investigation",
+            "git-branch-governance",
+            "issue-forge-cli",
         ):
             self.assertTrue((self.target / ".agents" / "skills" / name / "SKILL.md").is_file())
         self.assertTrue(
@@ -232,6 +261,12 @@ class InstallTests(unittest.TestCase):
 
         self.assert_success(self.run_installer(second_target, installer=installed_installer))
         self.assertTrue((self.installed_skill(second_target) / "tools" / "json_schema.py").is_file())
+        self.assertTrue(
+            (second_target / ".agents" / "skills" / "issue-delivery-git-collaboration" / "SKILL.md").is_file()
+        )
+        self.assertTrue(
+            (second_target / ".agents" / "skills" / "git-branch-governance" / "SKILL.md").is_file()
+        )
         self.assertTrue(
             (second_target / ".agents" / "skills" / "readonly-root-cause-investigation" / "SKILL.md").is_file()
         )
