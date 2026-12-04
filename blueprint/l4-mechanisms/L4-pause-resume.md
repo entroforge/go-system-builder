@@ -47,8 +47,8 @@
 - 若工作流已进入 `blocked` 或 `waiting_design`，**停服释放端口与计算资源，但保留 Worktree 分支与 `.artifacts/<plan_key>/` 证据目录**，确保人工或后续恢复可零损接续。
 
 ### 3.3 跨会话直连中断恢复
-- Builder 与 Tester 的直连现场均按轮次落盘为 `.artifacts/<plan_key>/r<N>/evidence-pack.json` 与 `repair-contract.json`；
-- 中断后若原会话缓存不可复用，工作流直接读取最新落盘的 Evidence Pack 或 Repair Contract 重新注入对应角色会话，不要求从头重跑已通过的前置阶段。
+- WF-E1 运行期内采用零文件内存直传并逐轮调用 ZCode `report()`，中间诊断、轮内澄清与 `Trajectory Ledger` 由 ZCode journal 原生持久化；
+- 中断后通过 `ResumeWorkflowRun` 重放 journal 即可无损恢复当前轮次与轨迹状态，不要求从头重跑已通过的前置阶段；终态退出时统一渲染 `delivery-summary.md`。
 
 ### 3.4 `publish_issues.py --apply` 幂等断点续传
 - 远端提单按拓扑序逐条执行，**每创建或更新一条 Issue 立即将 `external_issue_ref` 回写至 `issues-plan.json`**；

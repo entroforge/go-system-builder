@@ -170,12 +170,29 @@ class ValidateTestSuiteTest(unittest.TestCase):
             self.assertTrue(gates[4].redline)
             self.assertIn(".skip/.only/fail", "\n".join(gates[4].errors))
 
+    def test_gate_5_pure_append_passes_without_justification(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            envelope = _build_fixture(root)
+            path = root / "tests/e2e/catalog/product-publish.spec.ts"
+            path.write_text(
+                path.read_text(encoding="utf-8")
+                + "test('rejects zero stock', async () => { expect(422).toBe(422); });\n",
+                encoding="utf-8",
+            )
+            gates = _run(root, envelope)
+            self.assertTrue(gates[4].passed, gates[4].errors)
+            self.assertFalse(gates[4].redline)
+
     def test_gate_5_modified_test_requires_justification(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             envelope = _build_fixture(root)
             path = root / "tests/e2e/catalog/product-publish.spec.ts"
-            path.write_text(path.read_text(encoding="utf-8") + "test('second', async () => { expect(2).toBe(2); });\n", encoding="utf-8")
+            path.write_text(
+                path.read_text(encoding="utf-8").replace("expect(1).toBe(1)", "expect(1).toBe(2)"),
+                encoding="utf-8",
+            )
             gates = _run(root, envelope)
             self.assertTrue(gates[4].redline)
             self.assertIn("缺少 Test Diff Justification", "\n".join(gates[4].errors))
@@ -185,13 +202,16 @@ class ValidateTestSuiteTest(unittest.TestCase):
             root = Path(tmp)
             envelope = _build_fixture(root)
             path = root / "tests/e2e/catalog/product-publish.spec.ts"
-            path.write_text(path.read_text(encoding="utf-8") + "test('second', async () => { expect(2).toBe(2); });\n", encoding="utf-8")
+            path.write_text(
+                path.read_text(encoding="utf-8").replace("expect(1).toBe(1)", "expect(1).toBe(2)"),
+                encoding="utf-8",
+            )
             _write(
                 root / ".artifacts/CAT-01/test-diff-justification.md",
                 "<!-- test-diff-justification -->\n"
                 "| test_file | modified_test | docs_anchor | reason_type | justification |\n"
                 "| --- | --- | --- | --- | --- |\n"
-                "| tests/e2e/catalog/product-publish.spec.ts | second | docs/SPEC.md#publish | spec_change | 新增边界用例 |\n"
+                "| tests/e2e/catalog/product-publish.spec.ts | publishes product | docs/SPEC.md#publish | spec_change | 规格更新为库存校验 |\n"
                 "<!-- /test-diff-justification -->\n",
             )
             gates = _run(root, envelope)

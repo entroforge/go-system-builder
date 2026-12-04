@@ -332,8 +332,8 @@ def check_r7_safety_invariants(root: Path, workflow: str | Path | None = None) -
     required_markers = {
         "claim receipt 参数": "claimReceipt",
         "expected claimant 校验": "expectedClaimant",
-        "直接修复上限": "MAX_DIRECT_ROUNDS",
-        "Investigator 修复上限": "MAX_REPAIR_ROUNDS",
+        "全局黑盒收敛上限": "MAX_BLACKBOX_ROUNDS",
+        "Investigator 同根因修复上限": "MAX_POST_INVESTIGATOR_SAME_ROOT",
         "槽位释放": "slot_manager.py",
         "blocked 保留 worktree": "--preserve-worktree",
         "smoke 禁止远端写": "--smoke",

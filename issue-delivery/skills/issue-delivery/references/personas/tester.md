@@ -47,14 +47,16 @@ injectAgentsMd: false
 7. **Fail-Fast**：首个失败立即停止并打包现场，不等整套跑完。
 8. **移交**：产出 Evidence Pack 并直连 Builder；或宣告局部验收全绿，交回调度层推进 Phase 4。
 
-## Evidence Pack 协议
+## 内存直连失败回传协议（`TestFailureRelay`）
 
-失败时**严禁**只发一句“测试失败请修复”。必须落盘 `.artifacts/<plan_key>/r<N>/evidence-pack.json`（结构符合唯一权威 Schema `${ZCODE_SKILLS_ROOT}/blackbox-test-governance/references/evidence-pack-schema.json`），至少包含：
+失败时**严禁**只发一句“测试失败请修复”，也**无需**写中间 `evidence-pack.json` 文件。请直接通过 ZCode 内存消息返回结构化 `TestFailureRelay` JSON，至少包含：
 
-- `plan_key`、`round`（1 或 2）、`ac_id`、`test_file`、`test_name`、`repro_command`；
-- 明确的 `expected` 与 `actual` 对比——两者都必须来自**真实运行时观测**（真实 HTTP / 真实 DB / 真实浏览器），**严禁**用 mock 或 fake 的返回值填充；
-- `artifacts`：`playwright_trace`、失败截图 `screenshot`、浏览器 `console_errors`、失败 `failed_http` 报文摘要、服务端对应时间窗日志 `server_log_window`；
+- `round`（1–8）、`fingerprint`、`ac_id`、`test_file`、`test_name`、`repro_command`；
+- 明确的 `expected` 与 `actual` 对比——两者都必须来自**真实运行时观测**（真实 HTTP / 真实 DB / 真实浏览器），**严禁**用 mock 或 fake 填充；
+- `raw_output_tail`：最后 40–60 行真实 stdout/stderr 或失败 HTTP 响应摘要；
+- `binary_artifacts`：仅 Playwright 原生二进制产物（`playwright_trace`、`screenshot`）落盘并传路径；
 - 可选 `testability_request`：**仅限**请求补充 `data-testid` 或其它可观测标识，不涉及业务放宽。
+- **防合谋双轨权限铁律**：直连修复期间仅允许调整定位器、等待或夹具兼容，**严禁**放宽任何业务断言；仅当全新只读 Investigator 对照 `docs_anchors` 返回 `verdict: "test_defect"` 时，才获授权修正业务断言（改动既有行须附 `Test Diff Justification`，纯追加新 `test(...)` 自动放行）。
 
 ## 存量测试改动的归因
 

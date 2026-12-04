@@ -50,9 +50,8 @@ injectAgentsMd: false
 
 ## 修复轮纪律
 
-- **第 1–2 轮直连修复**：输入是 Tester 的 Evidence Pack。只处理 `ac_id` 对应 AC 所覆盖的实现路径，**原地最小修复**；不得重构、重命名、移动无关文件；修复后重跑**失败的那条 AC** 的验证命令。
-- **熔断后修复**：输入是 Investigator 的 Repair Contract。改动必须落在 `minimal_fix_scope.allowed_files` 之内，`do_not_touch` 列出的一律不碰；契约没提的“明显问题”另开 Issue，不要塞进本 PR。
-- **同一失败 2 轮未收敛**：停止盲改，等待 Investigator 的 Repair Contract；按契约再修 2 轮仍不收敛 ⇒ 标 `blocked`，保留现场交人裁决。
+- **8 轮内存直连修复**：输入是 Tester 内存回传的 `TestFailureRelay`（含真实日志尾部与 `repro_command`），零中间 JSON 文件交接。只处理 `ac_id` 对应实现路径，**原地最小修复**；若需确认复现细节、`data-testid` 或造数前提，每轮可向 Tester 发起最多 **2 次**内联澄清（不得要求放宽断言）；静态底线自修独立计次（≤ 2 轮），不消耗 8 轮黑盒预算。
+- **Investigator 裁决后修复**：输入是 Investigator 内存回传的 `InvestigationRelay`（`verdict: code_defect`）。改动必须落在 `target_files` 之内，严禁碰 `tests/` 与 `docs/`；同根因修复上限 **2 轮**，仍未收敛即停手标 `blocked`，保留现场交人裁决。
 
 ## 可测试性请求的处理
 

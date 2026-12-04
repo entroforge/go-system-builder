@@ -111,24 +111,24 @@ tsc --noEmit                         # 前端切片
 
 按区块 5 的每条 AC 绑定的验证命令逐条执行（或至少执行与本切片相关的子集），确认命令真实可运行、退出码为 `0`。**不要**用 `go test` 冒充 `verify_type == "e2e"` 的 AC。
 
-## 4. 修复轮：原地最小修复
+## 4. 修复轮：原地最小修复与轮内短澄清
 
-修复轮的输入只有两种，二者的共同纪律是**只改该改的**：
+修复轮由外层工作流在内存中直接透传两类输入，二者的共同纪律是**只改该改的**：
 
-| 输入 | 允许改动的集合 | 依据 |
+| 输入（内存直传） | 允许改动的集合 | 依据 |
 | --- | --- | --- |
-| Evidence Pack（Tester 直连第 1–2 轮） | Issue 区块 5 违背的那条 AC 所涉及的实现路径 | Evidence Pack 的 `expected` / `actual` / `artifacts` |
-| Repair Contract（Investigator 熔断后） | `minimal_fix_scope.allowed_files` | Repair Contract 的 `required_behavior` / `do_not_touch` |
+| 失败诊断（Tester 直连，共享 8 轮总预算） | 违背该条 AC 所涉及的 `write_paths` 实现路径 | `expected` / `actual` / `raw_error_tail` 与 `repro_command` |
+| 根因裁决（Investigator 深潜直传） | `allowed_files` | `root_cause` / `required_behavior` / `do_not_touch` |
 
-修复轮的禁止项：
+修复轮的纪律：
 
-1. 禁止重构、重命名、移动与本次失败无关的文件（会淹没 diff、扩大回归面）；
-2. 禁止修改 `tests/` 去迁就实现（Tester 的断言是冻结不变量，除非 Issue 明确声明了规格变更）；
-3. 禁止在修复轮里顺手做“重构型清理”；
+1. **善用轮内短澄清（≤2 次/轮）**：若复现前置条件不清、缺 `data-testid` 或怀疑测试夹具数据不对，先在当前轮次内向 Tester 提问澄清，**不要盲改代码再跑整套测试**；但严禁请求或诱导 Tester 放宽任何业务断言；
+2. 禁止重构、重命名、移动与本次失败无关的文件（会淹没 diff、扩大回归面）；
+3. 禁止修改 `tests/` 去迁就实现（仅当只读 Investigator 独立裁决 `verdict = "test_defect"` 时由 Tester 修正）；
 4. 禁止把 `do_not_touch` 列出的文件写进去；
-5. 修复后必须重跑**失败的那条 AC 的验证命令**，不得只跑更轻的子集。
+5. **预算与复测**：每次改动后的静态编译/Vet/Lint 失败就地自修（≤2 次，不消耗 8 轮黑盒预算）；通过后优先由 L1 秒测挂掉的 `repro_command`，转绿再过 L2 整能力文件回归。
 
-同一失败直连 **2 轮**仍未收敛，由外层熔断拉起只读 Investigator；Builder 此时停止盲改，等待 Repair Contract。
+出现同指纹连挂 2 次、连续 3 轮无进展或 A→B→A 震荡时，外层会拉起全新只读 Investigator；Builder 此时停止盲改，等待内存直传的根因裁决。
 
 ## 5. DCR 识别：什么情况下必须停手
 

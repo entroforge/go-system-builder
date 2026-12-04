@@ -44,8 +44,8 @@ args:
 */
 const claimant = claimReceipt;
 const expected = expectedClaimant;
-const directCap = MAX_DIRECT_ROUNDS;
-const repairCap = MAX_REPAIR_ROUNDS;
+const blackboxCap = MAX_BLACKBOX_ROUNDS;
+const postInvestigatorCap = MAX_POST_INVESTIGATOR_SAME_ROOT;
 const slotScript = "slot_manager.py";
 const preserve = "--preserve-worktree";
 const smoke = "--smoke";

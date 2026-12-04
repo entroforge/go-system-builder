@@ -4,7 +4,7 @@
 
 本篇定义工作流内部与跨层之间的全部返工路由规则，覆盖：
 - 设计层局部阶段修订与跨子系统冲突回退；
-- 执行层局部黑盒直连修复、2 轮根因熔断与单一 PR CI 原地修复；
+- 执行层 8 轮局部黑盒零文件内存直连负反馈、按需根因深潜与单一 PR CI 原地修复；
 - 执行层 T4 高危专项审计驳回处理；
 - 跨层回流设计层（DCR 与公共 UI 组件迭代）；
 - 有界循环上限、收敛判定与现场事实保留。
@@ -17,9 +17,9 @@
 | --- | --- | --- |
 | `continue` | 当前阶段门禁通过，推进至下一阶段 | 否 |
 | `revise` | 回到本工作流上游阶段修订产物（设计层为主） | 否 |
-| `direct_fix` | 执行层 Tester 通过跨会话直连发送 Evidence Pack，由 Builder 在同分支原地修复（上限 2 轮） | 否 |
-| `investigate` | 同一失败连挂 2 轮直连触发熔断，拉起全新只读 Investigator 查根因 | 否 |
-| `repair` | Builder 严格按 Investigator 输出的 Repair Contract 原地修复（上限 2 轮） | 否 |
+| `direct_fix` | 执行层 Tester 通过内存直传诊断（含轮内 ≤2 次短澄清）给 Builder 在同分支原地修复（共享 8 轮黑盒总预算） | 否 |
+| `investigate` | 同指纹连挂 2 次、连 3 轮无进展或 A→B→A 震荡时按需拉起全新只读 Investigator 穿透表象查根因 | 否 |
+| `repair` | 按 Investigator 内存直返三轨裁决执行定点修复（`code_defect` 同根因 ≤2 轮；`test_defect` 授权 Tester 修断言） | 否 |
 | `ci_inplace_fix` | PR CI 失败，拉回同一 PR 分支原地修复并重推（上限 3 轮；严禁另开新 Issue） | 否 |
 | `return_to_ui_iterate` | 实现期确认缺少复用 UI 组件，回流 `agentic-ui-system` 的 `iterate` 循环补齐 | 是 |
 | `return_to_design` | 确认上游规格矛盾或基线缺陷，写入 DCR 并将 Issue 标为 `blocked::design`，回流设计层修订 | 是 |
@@ -50,12 +50,13 @@
 | **Phase 1 Build & Static** | 发现缺少公共复用 UI 组件 | `return_to_ui_iterate` | UI 套件 `iterate` 补齐组件后继续 Phase 1 |
 | **Phase 1 Build & Static** | 发现 `docs_anchors` 规格不可实现或内部矛盾 | `return_to_design`（写入 DCR） | 设计层修订并刷新 Issue 锚点后重入 |
 | **Phase 2 Local Black-Box** | `validate_test_suite.py` 拦截（工单号命名、`FLOWS.md` 失步、非法标签、越界写业务代码） | `revise → tester-<plan_key>` 原地自修 | 重跑 `validate_test_suite.py` |
-| **Phase 2 Local Black-Box** | 局部黑盒测试失败（第 1 轮或第 2 轮） | `direct_fix`（Fail-Fast Evidence Pack 跨会话直连发给 Builder） | Builder 增量重编热环境 → Tester 重跑命中动线 |
-| **Phase 2 Local Black-Box** | 同一失败连挂 **2 轮**直连未收敛 | `investigate`（强制熔断，拉起全新只读 Investigator） | 进入 Phase 3 |
-| **Phase 2 Local Black-Box** | 局部黑盒与治理门禁全绿 | `continue → Phase 4` | 推送单一 PR 并触发平台 CI |
-| **Phase 3 Circuit Breaker** | Investigator 判定 `verdict == "implementation_defect"` | `repair`（输出 Repair Contract 交回 Builder，上限 2 轮） | Builder 定点修复 → Tester 重跑命中动线 |
-| **Phase 3 Circuit Breaker** | Investigator 判定 `verdict == "design_conflict"` | `return_to_design`（写入 DCR，标 `blocked::design`） | 设计层修订并刷新锚点后重入 |
-| **Phase 3 Circuit Breaker** | 按 Repair Contract 修复 2 轮仍未收敛或无新证据 | `blocked` | 保留 Worktree 现场、Evidence Pack 与调查报告交人裁决 |
+| **Phase 2 Local Black-Box** | 局部黑盒测试失败且误差在收敛（`round < 8`） | `direct_fix`（内存直传诊断 + 轮内 ≤2 次短澄清给 Builder） | Builder 修复 → L1 秒测挂掉用例 → 转绿后 L2 跑整能力集 |
+| **Phase 2 Local Black-Box** | 同指纹连挂 **2 次**、连 **3 轮**无进展或出现 **A→B→A 震荡** | `investigate`（先验环境干净，按需拉起全新只读 Investigator） | 进入 Phase 3（不耗尽 8 轮则可继续推进） |
+| **Phase 2 Local Black-Box** | 局部黑盒全绿且通过 L3 出口治理门禁 | `continue → Phase 4` | 推送单一 PR 并触发平台 CI |
+| **Phase 3 Deep Investigation** | Investigator 判定 `verdict == "code_defect"` | `repair`（内存直传根因与最小修复约束回 Builder，同根因 ≤2 轮） | Builder 定点修复 → L1 秒测 → L2 整能力集 |
+| **Phase 3 Deep Investigation** | Investigator 判定 `verdict == "test_defect"` | `revise → tester`（独立裁决授权修正业务断言） | 重过治理门禁并重跑 L2 整能力集 |
+| **Phase 3 Deep Investigation** | Investigator 判定 `verdict == "design_conflict"` | `return_to_design`（写入 DCR，标 `blocked::design`） | 设计层修订并刷新锚点后重入 |
+| **Phase 3 Deep Investigation** | 总黑盒轮次达 **8 轮**或同根因复修 **2 轮**仍无进展 | `blocked` | 释放端口/DB，保留 Worktree 与 `delivery-summary.md` 轨迹交人裁决 |
 | **Phase 4 PR & Subsystem CI** | CI 命中删测/`.skip`/断言缩水红线（`exit 2`） | `wait_human` | 人工确认为合法规格缩减还是误删回归测试 |
 | **Phase 4 PR & Subsystem CI** | CI 子系统全量黑盒测试或 Rebase 失败（≤ 3 轮） | `ci_inplace_fix`（拉回**同一分支**原地修复重推） | 重跑局部命中动线 + PR 子系统全量 CI |
 | **Phase 4 PR & Subsystem CI** | PR CI 连续 3 轮原地修复未收敛 | `investigate`（升级只读 Investigator）→ 仍未收敛转 `blocked` | 保留 PR 现场与 CI 日志交人裁决 |
@@ -108,18 +109,20 @@ DCR 落盘路径：`<target-asset-dir>/dcr/DCR-<plan_key>-<seq>.md`（由目标�
 | 循环类型 | 所属层 | 默认上限 | 超限逃逸路径 |
 | --- | --- | --- | --- |
 | 设计层门禁与交叉审查修订 | 设计层 | 2 轮 | 停止自动修订，返回未收敛 Finding 交人裁决 |
-| Builder ↔ Tester 跨会话直连修复 | 执行层 | **2 轮**（同一失败根因） | 强制熔断，中止直连并拉起只读 Investigator（Phase 3） |
-| Post-Investigator 定点修复 | 执行层 | **2 轮** | 标 `blocked`，保留 Worktree 与完整证据交人处理 |
-| PR CI 同分支原地修复 | 执行层 | **3 轮** | 升级 Phase 3 Investigator；仍未收敛转 `blocked` 交人处理 |
+| WF-E1 静态底线就地自修 | 执行层 | 每次改动 **2 轮** | 不消耗黑盒预算；超限标 `blocked` |
+| WF-E1 黑盒验收总负反馈循环 | 执行层 | **8 轮**（同错连挂 2 次 / 连 3 轮无进展 / A→B→A 震荡按需触发 Investigator） | 达 8 轮标 `blocked`，释放端口/DB 并保留 Worktree 与完整轨迹 |
+| WF-E1 同根因 Post-Investigator 复修 | 执行层 | **2 轮** | 标 `blocked`，释放端口/DB 并交人裁决 |
+| PR CI 同分支原地修复（WF-E2） | 执行层 | **3 轮** | 升级只读 Investigator；仍未收敛转 `blocked` 交人处理 |
 | T4 专项审计驳回修复 | 执行层 | 2 轮 | 标 `blocked`，提交审计报告交人裁决 |
 
 ### 强制停止与状态枚举
 
-满足以下任一条件立即停止自动循环：达到上限、同一根因连续两轮无新证据进展、确认需要变更需求或设计规格、命中人工闸口、或基础运行环境不可用。工作流终止状态必须明确区分为：`converged`、`waiting_design`、`waiting_human`、`blocked`、`exhausted`。
+满足以下任一条件立即停止自动循环：达到 8 轮全局上限、同一根因经 Investigator 介入后连续两轮无进展、确认需要变更需求或设计规格（DCR）、命中人工红线（`exit 2`）、或基础运行环境不可用。工作流终止状态必须明确区分为：`converged`、`waiting_design`、`waiting_human`、`blocked`、`exhausted`。
 
-每条确认的 Finding、Evidence Pack、Repair Contract 与 DCR 一经产生即刻落盘并 `report`，绝不暂存在内存变量中等待末尾统一输出。
+执行层运行期通过 ZCode 原生 `report()` 实时记录每轮内存轨迹（由 journal 持久化），不写中间交接 JSON 文件；仅 DCR 文件与终态 `delivery-summary.md` 落盘输出。
+
 ## 6. 理论依据与业界实践支撑
 
-本规范的“2 轮强制熔断 + 升级全新只读调查 + 明确逃逸至人类/设计层”机制，源于分布式系统稳定性工程的经典模式：
+本规范的“8 轮全局收敛预算 + 局部卡壳/震荡触发只读深潜 + 明确逃逸至人类/设计层”机制，源于分布式系统稳定性工程的经典模式：
 
-- **断路器模式（Circuit Breaker）**：由 Michael Nygard 在《Release It!》中推广并经 [Martin Fowler 总结的 Circuit Breaker 模式](https://martinfowler.com/bliki/CircuitBreaker.html)指出，当受保护调用持续失败达到预设阈值时，断路器必须主动跳闸（Trip to Open），立即阻止后续无意义的重复调用以防资源耗尽与级联雪崩，同时触发告警介入。将这一模式引入多智能体返工路由后，外层工作流脚本把 Builder ↔ Tester 同一失败的直连修复阈值硬锁在 **2 轮**：一旦连挂 2 轮立即跳闸，中止局部修补乒乓，切换全新只读 Investigator 穿透表象查根因或向设计层触发 DCR，彻底消灭无限重试与 Token 雪崩。
+- **断路器模式（Circuit Breaker）**：由 Michael Nygard 在《Release It!》中推广并经 [Martin Fowler 总结的 Circuit Breaker 模式](https://martinfowler.com/bliki/CircuitBreaker.html)指出，当受保护调用持续失败达到预设阈值时，断路器必须主动跳闸（Trip to Open），立即阻止后续无意义的重复调用以防资源耗尽与级联雪崩，同时触发告警介入。将这一模式引入多智能体返工路由后，外层工作流把**局部卡壳检测**（同指纹连挂 2 次、连 3 轮无进展或 A→B→A 震荡 → 切全新只读 Investigator 破局）与**全局硬上限**（8 轮未收敛 → 跳闸终止）分离，既给足复杂功能多阶段收敛空间，又彻底消灭原地打转与 Token 雪崩。

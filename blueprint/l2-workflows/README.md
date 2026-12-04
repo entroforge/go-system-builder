@@ -16,7 +16,7 @@ L2 定义整套工程体系的**宏观架构、两层职责划分、人机介入
 | **做什么** | 沉淀系统基线、UI 组件库与子系统完整设计，执行跨子系统一致性审计，拆解并幂等发布可执行工单 | 并发领取就绪 Issue，在隔离分支与热环境中完成编码实现、局部黑盒验收、按需根因修复与 PR CI 全量回归合流 |
 | **处理单位** | 系统公共基线、完整业务子系统（Bounded Context） | 单条垂直切片 Issue（以及由 `depends_on` 组成的并行交付网） |
 | **核心产出** | 仓库 `docs/` 权威设计、根目录 `ASSETS.md` 资产看板、托管平台上的标准 Issues | 严格限定 `write_paths` 的业务代码、集中式 `tests/` 黑盒用例与 `tests/FLOWS.md` 动线看板、CI 全绿的 PR/MR 合并记录 |
-| **质量模型** | 零 Token 结构门禁 + 独立交叉审查（Author → Reviewer → Fresh Reviewer） | 零 Token 静态底线 + 两层真实黑盒测试 + 2 轮只读根因熔断（T4 高危按需叠加专项安全/迁移闸口） |
+| **质量模型** | 零 Token 结构门禁 + 独立交叉审查（Author → Reviewer → Fresh Reviewer） | 零 Token 静态底线 + 两层真实黑盒测试 + 8 轮有界负反馈与按需只读根因调查（T4 高危按需叠加专项安全/迁移闸口） |
 | **交接与状态载体** | Git 仓库 `docs/` + `ASSETS.md` | 平台无关的 Issue + Branch/Worktree + PR/MR + CI/CD + `tests/FLOWS.md` |
 
 两层之间通过 `agentic-delivery-planner` 单向桥接：设计层发布标准 Issue 交给执行层消费；执行层在实现期仅当遇到上游设计矛盾（触发 DCR）或公共 UI 组件缺口（触发 UI 迭代）时，才逆向回流设计层修订单一事实源。
@@ -45,14 +45,14 @@ flowchart TB
         FRONTIER["就绪前沿 ready_frontier<br/>并发领取无未解 depends_on 的 Issues"]
         B["Builder 会话（隔离 Worktree + 热环境 / 仅写 write_paths）"]
         T["E2E Tester 会话（只读业务 / 仅写 tests/，局部黑盒验收）"]
-        INV["只读 Investigator 会话（连挂 2 轮强制熔断查根因）"]
+        INV["只读 Investigator 会话（卡壳/震荡按需深潜查根因）"]
         CI["单一 PR/MR + 平台 CI（受影响子系统全量黑盒回归 + 治理门禁）"]
 
         FRONTIER --> B
         B -->|"编译 + 静态底线通过"| T
-        T -->|"Fail-Fast 现场包（跨会话直连）"| B
-        T -.->|"同一失败连挂 2 轮熔断"| INV
-        INV -->|"输出最小修复契约"| B
+        T -->|"内存直传诊断 + 轮内短澄清（≤8轮）"| B
+        T -.->|"同错连挂 2 次 / A→B→A 震荡"| INV
+        INV -->|"内存直传根因与三轨裁决"| B
         T -->|"局部黑盒全绿"| CI
         CI -.->|"CI 失败：同 PR 分支原地修复"| B
         CI -->|"合并主干并关闭 Issue：解锁下游依赖"| FRONTIER
@@ -72,7 +72,7 @@ flowchart TB
 | **设计层** | **2. 子系统演进范围锁定** | 子系统 `00-scope.json`（演进台阶与 `outOfScopeList`） | 锁定本波次做什么、明确不做什么 | 后续建模、图表、原型与交叉审计自动推进 |
 | **设计层** | **3. 交付计划 Plan → Apply** | `roadmap.md` 与 `rendered-issues/` 预览 | 审阅拆单粒度与依赖合理性，满意后执行 `--apply` | C1–C8 审计、拆单、处方派生与终审自动完成并干净退出 |
 | **设计层** | **4. Class C 公共基线破坏性变更** | 基线变更说明与受影响子系统清单 | 批准破坏性架构/契约/UI 变更 | 非破坏性基线补充按需迭代 |
-| **执行层** | **5. 熔断未收敛（`blocked`）或设计冲突（DCR）** | Investigator 根因报告或 DCR 变更包 | 裁决业务取舍或批准回流设计层修订 | **T1–T3 常规开发、局部黑盒验收、2 轮内直连修复与 PR CI 全程无人值守** |
+| **执行层** | **5. 8 轮未收敛（`blocked`）或设计冲突（DCR）** | `delivery-summary.md` 8 轮轨迹或 DCR 变更包 | 裁决业务取舍或批准回流设计层修订 | **T1–T3 常规开发、局部黑盒验收、8 轮内负反馈收敛与 PR CI 全程无人值守** |
 | **执行层** | **6. 测试安全红线告警** | CI 拦截报告（删测、`.skip`、断言缩水） | 确认为合法规格缩减还是误删回归测试 | 正常新增与带设计归因的合法更新自动放行 |
 | **执行层** | **7. T4 高危合并与发布审批** | 专项安全/迁移回滚复核结论 + CI 绿灯 | 批准涉及资金、鉴权、不可逆 DDL 或破坏性 API 的合并 | T1–T3 达到 CI 全绿即可按常规策略合并 |
 
@@ -95,7 +95,7 @@ flowchart TB
 | 级别 | 适用场景 | 设计层路径 | 执行层路径 |
 | --- | --- | --- | --- |
 | **Class A 局部修正** | 单模块缺陷修复、文案或样式微调，不改变领域模型、外部契约与公共基线 | 跳过子系统重设；在 Issue 中附带轻量 `Change Brief`（目标、影响面、`write_paths`、验收命令与回滚方式） | 单 Issue 局部黑盒验收 → 单一 PR/MR + 受影响子系统 CI 回归 → 合并 |
-| **Class B 子系统功能演进** | 在既有公共基线下新增子系统，或推进子系统进入下一个演进台阶（如 `L1-a → L1-b`） | 运行对应子系统专精工作流并登记 `ASSETS.md` → 运行 `agentic-delivery-planner`（Plan/Apply）增量拆单与幂等提单 | Builder ↔ E2E Tester 直连局部验收（2 轮熔断 Investigator）→ 单一 PR/MR + 子系统全量黑盒 CI → 合并 |
+| **Class B 子系统功能演进** | 在既有公共基线下新增子系统，或推进子系统进入下一个演进台阶（如 `L1-a → L1-b`） | 运行对应子系统专精工作流并登记 `ASSETS.md` → 运行 `agentic-delivery-planner`（Plan/Apply）增量拆单与幂等提单 | Builder ↔ E2E Tester 8 轮内存直连负反馈（卡壳/震荡触发只读 Investigator）→ 单一 PR/MR + 子系统全量黑盒 CI → 合并 |
 | **Class C 公共基线变更** | 调整子系统边界、核心技术架构、共享契约，或对 `agentic-ui-system` 做破坏性变更 | **人工确认** → 更新基线目录并写入破坏性变更短说明 → 重跑受影响子系统设计与 `agentic-delivery-planner`（按 `plan_key` 幂等刷新活跃 Issue 锚点） | 挂起受影响活跃 Issue，待锚点刷新后按 `T4` 高危底线执行（含专项安全/迁移回滚复核与人工合并闸口） |
 
 ## 6. 向 L3 与 L4 的结构展开

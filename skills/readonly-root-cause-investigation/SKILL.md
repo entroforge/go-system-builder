@@ -7,17 +7,17 @@ version: 1.0.0
 
 # Read-Only Root-Cause Investigation（只读根因调查规范）
 
-本 Skill 是 **WF-E1 执行层 Investigator 角色**的强制必读挂载规范。Investigator 在 2 轮熔断后被拉起，任务是**查透根因并给出可执行的最小修复契约**，而不是替 Builder 改代码。
+本 Skill 是 **WF-E1 执行层 Investigator 角色**的强制必读挂载规范。Investigator 在 8 轮负反馈预算内出现**卡壳（同指纹连挂 2 次 / 连续 3 轮无进展）或 A→B→A 震荡**时被按需拉起，任务是**穿透表象查透根因并内存直返可执行的三轨裁决**，而不是替 Builder 改代码。
 
 三条不可协商的前提：
 
-1. **全新干净上下文**：不继承 Builder 的假设、不继承前两轮的错误结论。前面的人怎么想的，不构成事实。
+1. **全新干净上下文**：不继承 Builder 的假设，借助工作流注入的内存 `Trajectory Ledger` 避免重踩前人老坑，但一切结论只认真实代码、日志与 `docs_anchors`。
 2. **零写入**：业务代码、`tests/`、`docs/` 一律不写；调查前后 tracked 文件必须零变更。
-3. **产出是契约**：唯一产物是一份符合 Schema 的 Repair Contract（或一份 DCR），不是补丁、不是 diff、不是“建议”。
+3. **内存直返三轨裁决**：运行期内直接向工作流返回结构化内存裁决对象（`code_defect` / `test_defect` / `design_conflict` / `environment_blocker`），不再写中间 `repair-contract.json`（仅 `design_conflict` 需落盘 DCR）。
 
 ## 0. 适用与不适用
 
-- **适用**：同一失败连挂 2 轮直连未收敛后，调度层强制熔断拉起的只读调查；CI-1 连续失败后升级的调查。
+- **适用**：8 轮负反馈内触发卡壳/震荡深潜的只读调查；CI-1 连续失败后升级的调查。
 - **不适用**：第 1–2 轮直连修复（那是 Builder 的 `slice-implementation`）；编写或修改测试（Tester 的 `blackbox-test-governance`）；设计规格修订（设计层）。
 
 ## 1. 只读边界
@@ -117,10 +117,10 @@ diff <ARTIFACT_DIR>/git-status-before.txt <ARTIFACT_DIR>/git-status-after.txt \
 
 | `verdict` | 何时使用 | 下游动作 |
 | --- | --- | --- |
-| `implementation_defect` | 规格明确、实现与之不符，且可在 `write_paths` 内定点修复 | 产出 Repair Contract → 回 Builder（上限 2 轮） |
-| `design_defect` | 锚点条款冲突/缺失/与 AC 冲突，唯一可行方案需改锁定契约 | 写 DCR → 标 `blocked::design` 回流设计层 |
-| `environment_blocker` | 依赖缺失、服务不可达、数据未就绪等非代码原因 | 报环境阻塞，保留现场交人处理 |
-| `false_positive` | 失败源于测试侧前提错误（断言与锚点冲突、fixture 造数错误、环境未隔离） | 交回 Tester 修正测试前提，附证据 |
+| `code_defect` | 规格明确、实现与之不符，且可在 `write_paths` 内定点修复 | 内存直传根因与 `allowed_files` / `required_behavior` 回 Builder（同根因复修 ≤2 轮，共享 8 轮总预算） |
+| `test_defect` | 失败源于测试侧断言与 `docs_anchors` 冲突、fixture 造数错误或环境未隔离 | **唯一合法授权** Tester 修正业务断言并重过治理门禁 |
+| `design_conflict` | 锚点条款冲突/缺失/与 AC 冲突，唯一可行方案需改锁定契约 | 写 DCR → 标 `blocked::design` 回流设计层 |
+| `environment_blocker` | 依赖缺失、服务不可达、热重载滞后或脏数据污染等非代码原因 | 报环境阻塞，保留现场交人处理 |
 
 判定纪律：
 

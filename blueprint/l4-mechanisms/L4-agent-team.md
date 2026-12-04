@@ -22,7 +22,7 @@ ZCode 动态工作流中的 Team 是一组**角色抽象、Assignment 契约、�
 | **`delivery-planner`** | 设计层（`agentic-delivery-planner`） | 演进路线图与无环 `issues-plan.json`（由脚本派生处方并渲染 5 区块 Issue） | 仅写 `docs/03-delivery-plan/`；严禁修改上游设计文档，不删已发布 `plan_key` |
 | **Builder（开发）** | 执行层（单 Issue 执行工作流） | 按 Issue 5 区块正文与 `docs_anchors` 实现代码、通过静态底线、响应现场包/修复契约原地修复 | 强制挂载 `slice-implementation`；**仅写 `write_paths`**，严禁修改 `tests/` 与 `docs/` |
 | **E2E Tester（黑盒验收）** | 执行层（单 Issue 执行工作流） | 依据 Issue AC 与 `docs_anchors` 维护 `tests/` 与 `tests/FLOWS.md`，运行局部黑盒验收并直连发送 Evidence Pack | 强制挂载 `blackbox-test-governance`；**对业务代码严格只读，仅写 `tests/`** |
-| **Investigator（只读根因调查）** | 执行层（2 轮熔断按需拉起） | 深入代码、现场证据与 `docs_anchors` 定位根因或上游设计冲突，输出 Repair Contract 或 DCR | 强制挂载 `readonly-root-cause-investigation`；**全仓库只读、全新干净上下文** |
+| **Investigator（只读根因调查）** | 执行层（卡壳/震荡按需拉起） | 结合内存失败轨迹、代码 diff 与 `docs_anchors` 穿透表象查根因，内存直返三轨裁决（`code_defect` / `test_defect` / `design_conflict`） | 强制挂载 `readonly-root-cause-investigation`；**全仓库只读、全新干净上下文** |
 | **专项安全/迁移审计员** | 执行层（仅 `T4` 按需） | 鉴权越权、资金幂等、不可逆 DDL 迁移与回滚演练审计 | **全仓库只读**；输出审计结论供人工审批，不替人作合并决定 |
 
 ## 3. 三层守门与 Skill 强制挂载契约
@@ -70,21 +70,21 @@ interface Assignment {
 }
 ```
 
-## 5. ZCode 跨会话直连协作契约（执行层专用）
+## 5. ZCode 跨会话零文件内存直连契约（执行层专用）
 
-在单 Issue 执行工作流中，`builder-<plan_key>` 与 `tester-<plan_key>` 作为两个独立长生命周期会话运行在同一个隔离 Worktree 中，通过 ZCode 原生跨会话对话完成极速闭环。为防止上下文污染、合谋放水或无限乒乓，直连协作必须遵守五项硬契约：
+在单 Issue 执行工作流中，`builder·<plan_key>` 与 `tester·<plan_key>` 作为两个常驻独立会话运行在同一个隔离 Worktree 中，由外层 `.dwf.ts` 以**零中间文件落盘的内存直传**驱动极速负反馈闭环，并遵守五项硬契约：
 
-1. **权限物理正交**：Builder 仅能写 `write_paths`，Tester 仅能写 `tests/`。双方即便直接对话，也无法越权修改对方的领地，且每轮交互结束后均由 `world.run` 门禁复核目录白名单。
-2. **只传事实证据与可测试性补位**：Tester 向 Builder 发送的必须是标准 **Evidence Pack**（含 `AC-ID`、复现命令、Trace/截图、HTTP 报文、服务端日志时间窗）；Builder 可追问复现细节或按请求补充 `data-testid`，严禁请求或诱导 Tester 放宽断言。
-3. **轮次计数器由工作流脚本持有**：直连轮次上限（默认 **2 轮**）由外层 `.dwf.ts` 工作流控制流持有并计数，绝不交给两个子 Agent 自行决定何时停止。同一失败连挂 2 轮，工作流立即中止直连并拉起全新只读 `investigator-<plan_key>-r<N>`。
-4. **直连载荷留痕**：每轮 Evidence Pack 与修复摘要均作为确定性文件落盘至工作流运行产物目录（`.artifacts/<plan_key>/r<N>/`）并 `report`，确保熔断切换 Investigator 或人工接管时现场完整可回放。
-5. **设计冲突立即出逃**：任一方在直连中确认失败源于 `docs_anchors` 本身矛盾或不可实现，立即停止对话，上报工作流触发 DCR 流程（`blocked::design`）。
+1. **权限物理正交与双轨防合谋**：Builder 仅能写 `write_paths`，Tester 仅能写 `tests/`。直连轮内允许每轮 ≤2 次轮内短澄清（追问复现细节、补 `data-testid` 或修造数夹具），但**严禁 Tester 听信 Builder 放宽任何业务断言**；仅当独立只读 Investigator 对照 `docs_anchors` 裁决 `verdict = "test_defect"` 时，才授权 Tester 修正业务断言。
+2. **全内存高保真直传**：工作流在内存中直接把 Tester 的结构化失败诊断（含 `repro_command`、`expected`/`actual`）连同真实命令最后 40~60 行报错原文透传给 Builder，不写中间交接 JSON 文件；仅 Playwright 原生 `trace.zip`/截图保留磁盘路径按需读取。
+3. **8 轮总预算 + 动态卡壳/震荡深潜**：外层 `.dwf.ts` 硬锁黑盒总预算 **8 轮**（静态自修不占预算）。只要失败在持续收敛，直连高速推进；一旦命中**同指纹连挂 2 次、连续 3 轮无进展或 A→B→A 历史指纹震荡**，立即拉起全新只读 `investigator·<plan_key>-r<N>` 穿透表象查根因。
+4. **内存轨迹账本与终态留痕**：工作流在内存中维护轻量 `Trajectory Ledger` 并逐轮 `report()`（由 ZCode journal 原生持久化）；拉起 Investigator 时零损注入历史轨迹，退出时一次性渲染为 `delivery-summary.md`。
+5. **设计冲突立即出逃**：任一方确认失败源于 `docs_anchors` 本身矛盾或不可实现，立即停止对话，上报工作流触发 DCR 流程（`blocked::design`）。
 
 ## 6. 独立性铁律
 
 - **作者不自审**：设计作者不替自己签发审计结论；Builder 不得编写或修改用于验收自己代码的 `tests/` 黑盒用例。
 - **审查上下文隔离**：设计层修订后的 Fresh Final Reviewer 不得复用初审上下文；`agentic-delivery-planner` Phase 3 终审 `delivery-auditor` 不得复用 Phase 1 审计上下文。
-- **熔断调查上下文清零**：触发 2 轮熔断的 Investigator 必须使用全新干净会话，不继承 Builder 之前的排查假设，且全程只读。
+- **深潜调查上下文清零**：因卡壳或震荡拉起的 Investigator 必须使用全新干净会话，不继承 Builder 之前的排查假设，且全程只读。
 - **人类保留最终裁决权**：系统边界、演进范围锁定、Plan → Apply 发布、Class C 破坏性基线变更、测试安全红线放行与 T4 高危合并审批始终由人拍板。
 
 ## 7. 子 Agent 命名与缓存友好规范

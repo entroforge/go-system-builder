@@ -1,5 +1,5 @@
 /* zcode-workflow
-description: WF-E1 单 Issue 切片交付：校验外部领取凭据、启动隔离热环境、Builder 实现、Tester 局部黑盒验收、2 轮熔断调查、推送唯一 PR 并释放槽位。
+description: WF-E1 单 Issue 切片交付：校验外部领取凭据、启动隔离热环境、Builder 实现、Tester 局部黑盒验收、8 轮零文件交接负反馈与停滞/震荡熔断调查、推送唯一 PR 并释放槽位。
 whenToUse: 已由外部调度器或用户领取一条标准 Issue，并具备 claim receipt 时运行。工作流只负责本地 Phase 0–4 交付，不等待远端 CI、Merge Queue 或人工审批，也不合并 PR。
 args:
   projectRoot:
@@ -45,7 +45,8 @@ args:
 // Source: tools/workflow-kit/issue-delivery.body.ts + tools/workflow-kit/issue-delivery-core.ts
 
 // --- INLINED WORKFLOW KIT CORE (issue-delivery-core.ts) ---
-// Pure TypeScript state machine, persona stripping and Assignment formatting for WF-E1.
+// Pure TypeScript state machine, persona stripping, in-memory relay types, and
+// Assignment formatting for WF-E1 (8-round zero-file-handoff negative feedback).
 // Built into workflows/issue-delivery.dwf.ts by tools/workflow-kit/build.py.
 
 interface Assignment {
@@ -60,17 +61,63 @@ interface Assignment {
 
 type DeliveryPhase = "preflight" | "build" | "test" | "investigate" | "publish" | "done";
 type DeliveryStatus = "running" | "wait_human" | "blocked" | "blocked::design" | "pr_opened";
+type InvestigationVerdictKind =
+  | "code_defect"
+  | "test_defect"
+  | "design_conflict"
+  | "environment_blocker";
+
+interface TestFailureRelay {
+  round: number;
+  fingerprint: string;
+  ac_id: string;
+  test_file: string;
+  test_name: string;
+  repro_command: string;
+  expected: string;
+  actual: string;
+  raw_output_tail: string;
+  binary_artifacts?: {
+    playwright_trace?: string;
+    screenshot?: string;
+  };
+  testability_request?: string;
+}
+
+interface InvestigationRelay {
+  investigation_round: number;
+  verdict: InvestigationVerdictKind;
+  root_cause_key: string;
+  root_cause: string;
+  docs_anchor_refs: string[];
+  evidence_refs: string[];
+  target_files: string[];
+  required_behavior: string;
+  reverify_command: string;
+  dcr_path?: string;
+}
+
+interface TrajectoryEntry {
+  round: number;
+  phase: string;
+  fingerprint?: string;
+  verdict?: string;
+  summary: string;
+}
 
 interface DeliveryState {
   phase: DeliveryPhase;
   status: DeliveryStatus;
   staticRound: number;
-  directRound: number;
+  blackboxRound: number;
   sameFailureCount: number;
+  noProgressRounds: number;
   lastFailureFingerprint: string;
+  seenFingerprints: string[];
   investigationRound: number;
-  repairRound: number;
-  repairMode: boolean;
+  activeRootCauseKey: string;
+  postInvestigatorSameRootCount: number;
+  authorizedTestFix: boolean;
   slotReleased: boolean;
   reason: string;
 }
@@ -81,10 +128,15 @@ type DeliveryEvent =
   | { type: "static_failed" }
   | { type: "static_passed" }
   | { type: "tests_passed" }
-  | { type: "tests_failed"; fingerprint: string }
+  | { type: "tests_failed"; fingerprint: string; madeProgress?: boolean }
   | { type: "direct_repair_started" }
   | { type: "investigation_started" }
-  | { type: "repair_contract_received" }
+  | {
+      type: "investigation_verdict";
+      verdict: InvestigationVerdictKind;
+      rootCauseKey: string;
+      reason?: string;
+    }
   | { type: "design_conflict"; reason: string }
   | { type: "human_redline"; reason: string }
   | { type: "blocked"; reason: string }
@@ -92,20 +144,26 @@ type DeliveryEvent =
   | { type: "slot_released" };
 
 const MAX_STATIC_ROUNDS = 2;
-const MAX_DIRECT_ROUNDS = 2;
-const MAX_REPAIR_ROUNDS = 2;
+const MAX_BLACKBOX_ROUNDS = 8;
+const STALL_SAME_FINGERPRINT = 2;
+const STALL_NO_PROGRESS_ROUNDS = 3;
+const MAX_POST_INVESTIGATOR_SAME_ROOT = 2;
+const MAX_CLARIFY_TURNS = 2;
 
 function initialDeliveryState(): DeliveryState {
   return {
     phase: "preflight",
     status: "running",
     staticRound: 0,
-    directRound: 0,
+    blackboxRound: 0,
     sameFailureCount: 0,
+    noProgressRounds: 0,
     lastFailureFingerprint: "",
+    seenFingerprints: [],
     investigationRound: 0,
-    repairRound: 0,
-    repairMode: false,
+    activeRootCauseKey: "",
+    postInvestigatorSameRootCount: 0,
+    authorizedTestFix: false,
     slotReleased: false,
     reason: "",
   };
@@ -161,8 +219,38 @@ function failureFingerprint(input: {
   ].join("|");
 }
 
+function tailLines(text: string, maxLines = 50): string {
+  const lines = text.replace(/\r\n/g, "\n").split("\n");
+  if (lines.length <= maxLines) {
+    return text.trim();
+  }
+  return lines.slice(-maxLines).join("\n").trim();
+}
+
+function renderTrajectoryLedger(entries: TrajectoryEntry[]): string {
+  if (entries.length === 0) {
+    return "无失败收敛记录（首轮通过）。";
+  }
+  const rows = entries.map((entry) => {
+    const marker = entry.verdict ?? entry.fingerprint ?? "-";
+    const safeSummary = entry.summary.replace(/\|/g, "\\|").replace(/\s+/g, " ").trim();
+    const safeMarker = marker.replace(/\|/g, "\\|").replace(/\s+/g, " ").trim();
+    return `| ${entry.round} | ${entry.phase} | ${safeMarker} | ${safeSummary} |`;
+  });
+  return [
+    "| 轮次 | 阶段 | 指纹 / 裁决 | 摘要 |",
+    "| --- | --- | --- | --- |",
+    ...rows,
+  ].join("\n");
+}
+
 function isTerminal(state: DeliveryState): boolean {
-  return state.status === "wait_human" || state.status === "blocked" || state.status === "blocked::design" || state.status === "pr_opened";
+  return (
+    state.status === "wait_human" ||
+    state.status === "blocked" ||
+    state.status === "blocked::design" ||
+    state.status === "pr_opened"
+  );
 }
 
 function deliveryBranch(planKey: string): string {
@@ -192,7 +280,13 @@ function transition(state: DeliveryState, event: DeliveryEvent): DeliveryState {
       {
         const staticRound = state.staticRound + 1;
         if (staticRound > MAX_STATIC_ROUNDS) {
-          return { ...state, staticRound, phase: "done", status: "blocked", reason: "静态底线连续失败超过上限" };
+          return {
+            ...state,
+            staticRound,
+            phase: "done",
+            status: "blocked",
+            reason: "静态底线连续失败超过上限",
+          };
         }
         return { ...state, staticRound };
       }
@@ -201,47 +295,74 @@ function transition(state: DeliveryState, event: DeliveryEvent): DeliveryState {
       return { ...state, phase: "test", staticRound: 0 };
     case "tests_passed":
       if (state.phase !== "test") throw new Error("tests_passed 仅允许在 test 阶段");
-      return { ...state, phase: "publish", repairMode: false };
+      return {
+        ...state,
+        phase: "publish",
+        activeRootCauseKey: "",
+        postInvestigatorSameRootCount: 0,
+        authorizedTestFix: false,
+      };
     case "tests_failed":
       if (state.phase !== "test") throw new Error("tests_failed 仅允许在 test 阶段");
       {
-        const directRound = state.directRound + 1;
-        const sameFailureCount = state.lastFailureFingerprint === event.fingerprint
-          ? state.sameFailureCount + 1
-          : 1;
-        if (state.repairMode) {
-          const repairRound = state.repairRound + 1;
-          if (repairRound > MAX_REPAIR_ROUNDS) {
-            return {
-              ...state,
-              directRound,
-              sameFailureCount,
-              lastFailureFingerprint: event.fingerprint,
-              repairRound,
-              phase: "done",
-              status: "blocked",
-              reason: "Investigator 修复后仍未收敛",
-            };
-          }
+        const blackboxRound = state.blackboxRound + 1;
+        const sameFailureCount =
+          state.lastFailureFingerprint === event.fingerprint ? state.sameFailureCount + 1 : 1;
+        const isOscillating =
+          state.lastFailureFingerprint !== "" &&
+          state.lastFailureFingerprint !== event.fingerprint &&
+          state.seenFingerprints.includes(event.fingerprint);
+        const seenFingerprints = state.seenFingerprints.includes(event.fingerprint)
+          ? state.seenFingerprints
+          : [...state.seenFingerprints, event.fingerprint];
+        const noProgressRounds = event.madeProgress ? 0 : state.noProgressRounds + 1;
+        const postInvestigatorSameRootCount =
+          state.activeRootCauseKey !== "" ? state.postInvestigatorSameRootCount + 1 : 0;
+
+        const nextBase: DeliveryState = {
+          ...state,
+          blackboxRound,
+          sameFailureCount,
+          noProgressRounds,
+          lastFailureFingerprint: event.fingerprint,
+          seenFingerprints,
+          postInvestigatorSameRootCount,
+          authorizedTestFix: false,
+        };
+
+        if (
+          state.activeRootCauseKey !== "" &&
+          postInvestigatorSameRootCount >= MAX_POST_INVESTIGATOR_SAME_ROOT
+        ) {
           return {
-            ...state,
-            directRound,
-            sameFailureCount,
-            lastFailureFingerprint: event.fingerprint,
-            repairRound,
-            phase: "build",
+            ...nextBase,
+            phase: "done",
+            status: "blocked",
+            reason: "Investigator 根因修复后同根因连续 2 轮未收敛",
           };
         }
-        if (directRound >= MAX_DIRECT_ROUNDS || sameFailureCount >= MAX_DIRECT_ROUNDS) {
+
+        if (blackboxRound >= MAX_BLACKBOX_ROUNDS) {
           return {
-            ...state,
-            directRound,
-            sameFailureCount,
-            lastFailureFingerprint: event.fingerprint,
+            ...nextBase,
+            phase: "done",
+            status: "blocked",
+            reason: "黑盒负反馈达到 8 轮全局上限仍未收敛",
+          };
+        }
+
+        if (
+          sameFailureCount >= STALL_SAME_FINGERPRINT ||
+          noProgressRounds >= STALL_NO_PROGRESS_ROUNDS ||
+          isOscillating
+        ) {
+          return {
+            ...nextBase,
             phase: "investigate",
           };
         }
-        return { ...state, directRound, sameFailureCount, lastFailureFingerprint: event.fingerprint };
+
+        return { ...nextBase, phase: "test" };
       }
     case "direct_repair_started":
       if (state.phase !== "test") throw new Error("direct_repair_started 仅允许在 test 阶段");
@@ -249,9 +370,45 @@ function transition(state: DeliveryState, event: DeliveryEvent): DeliveryState {
     case "investigation_started":
       if (state.phase !== "investigate") throw new Error("investigation_started 仅允许在 investigate 阶段");
       return { ...state, investigationRound: state.investigationRound + 1 };
-    case "repair_contract_received":
-      if (state.phase !== "investigate") throw new Error("repair_contract_received 仅允许在 investigate 阶段");
-      return { ...state, phase: "build", repairMode: true, repairRound: 0, staticRound: 0 };
+    case "investigation_verdict":
+      if (state.phase !== "investigate") throw new Error("investigation_verdict 仅允许在 investigate 阶段");
+      switch (event.verdict) {
+        case "code_defect":
+          return {
+            ...state,
+            phase: "build",
+            activeRootCauseKey: event.rootCauseKey,
+            postInvestigatorSameRootCount: 0,
+            sameFailureCount: 0,
+            noProgressRounds: 0,
+            authorizedTestFix: false,
+            staticRound: 0,
+          };
+        case "test_defect":
+          return {
+            ...state,
+            phase: "test",
+            activeRootCauseKey: event.rootCauseKey,
+            postInvestigatorSameRootCount: 0,
+            sameFailureCount: 0,
+            noProgressRounds: 0,
+            authorizedTestFix: true,
+          };
+        case "design_conflict":
+          return {
+            ...state,
+            phase: "done",
+            status: "blocked::design",
+            reason: event.reason ?? "确认上游设计冲突",
+          };
+        case "environment_blocker":
+          return {
+            ...state,
+            phase: "done",
+            status: "blocked",
+            reason: event.reason ?? "运行环境阻塞",
+          };
+      }
     case "design_conflict":
       if (state.phase !== "test" && state.phase !== "investigate") {
         throw new Error("design_conflict 仅允许在 test 或 investigate 阶段");
@@ -308,12 +465,6 @@ interface ReleaseReceipt {
   };
 }
 
-interface ArtifactReceipt {
-  status: string;
-  fingerprint?: string;
-  exitCode?: number;
-}
-
 interface PublishReceipt {
   status: string;
   plan_key: string;
@@ -325,16 +476,16 @@ interface PublishReceipt {
   pr_url: string;
 }
 
-interface TesterVerdict {
-  status: "PASS" | "FAIL";
+interface BuilderRepairReply {
+  status: "fixed" | "need_clarification" | "design_conflict";
+  question?: string;
   summary: string;
 }
 
-interface InvestigationVerdict {
-  verdict: "repair" | "design_conflict" | "blocked";
+interface TargetedRetestReply {
+  status: "PASS" | "FAIL";
   summary: string;
-  repair_contract_path?: string;
-  dcr_path?: string;
+  relay?: TestFailureRelay;
 }
 
 class HumanRedlineError extends Error {}
@@ -350,6 +501,8 @@ interface WorkflowOutcome {
   pr_url?: string;
   dcr_path?: string;
   reason?: string;
+  blackbox_rounds: number;
+  investigation_rounds: number;
   cleanup?: ReleaseReceipt["cleanup"];
   verification: {
     mode: "mock_fake" | "command_adapter";
@@ -401,13 +554,37 @@ async function loadPersona(role: string): Promise<string> {
     files.read(`${skillRoot}/references/personas/${role}.md`),
     files.read(`${skillRoot}/references/agents-md.md`),
   ]);
-  const expand = (text: string) => text
-    .replaceAll("${ZCODE_SKILL_DIR}", skillRoot)
-    .replaceAll("${ZCODE_SKILLS_ROOT}", skillsRoot);
+  const expand = (text: string) =>
+    text
+      .replaceAll("${ZCODE_SKILL_DIR}", skillRoot)
+      .replaceAll("${ZCODE_SKILLS_ROOT}", skillsRoot);
   return `${expand(stripFrontmatter(rules))}\n\n${expand(stripFrontmatter(raw))}`;
 }
 
-async function runStaticGates(worktree: string, slotId: number): Promise<{ ok: boolean; output: string; redline: boolean }> {
+async function runHealthProbe(worktree: string, slotId: number): Promise<{ ok: boolean; output: string }> {
+  const health = await world.run(
+    "python3",
+    scriptArgs(skillRoot, "run_checks.py", [
+      "--project-root", worktree,
+      "--config", `${projectRoot}/.issue-delivery.json`,
+      "--issue-envelope", envelopePath,
+      "--mode", "health",
+      "--plan-key", planKey,
+      "--slot-id", String(slotId),
+      "--json",
+    ]),
+    { output: { tail: 16_384 } },
+  );
+  return {
+    ok: health.exitCode == 0,
+    output: `${health.stdout}\n${health.stderr}`.trim(),
+  };
+}
+
+async function runStaticGates(
+  worktree: string,
+  slotId: number,
+): Promise<{ ok: boolean; output: string; redline: boolean }> {
   const scope = await world.run(
     "python3",
     scriptArgs(skillRoot, "validate_write_scope.py", [
@@ -419,7 +596,13 @@ async function runStaticGates(worktree: string, slotId: number): Promise<{ ok: b
     ]),
     { output: { tail: 16_384 } },
   );
-  if (scope.exitCode != 0) return { ok: false, output: `${scope.stdout}\n${scope.stderr}`.trim(), redline: scope.exitCode == 2 && scope.stdout.trim().startsWith("{") };
+  if (scope.exitCode != 0) {
+    return {
+      ok: false,
+      output: `${scope.stdout}\n${scope.stderr}`.trim(),
+      redline: scope.exitCode == 2 && scope.stdout.trim().startsWith("{"),
+    };
+  }
 
   const migrations = await world.run(
     "python3",
@@ -430,7 +613,13 @@ async function runStaticGates(worktree: string, slotId: number): Promise<{ ok: b
     ]),
     { output: { tail: 16_384 } },
   );
-  if (migrations.exitCode != 0) return { ok: false, output: `${migrations.stdout}\n${migrations.stderr}`.trim(), redline: migrations.exitCode == 2 && migrations.stdout.trim().startsWith("{") };
+  if (migrations.exitCode != 0) {
+    return {
+      ok: false,
+      output: `${migrations.stdout}\n${migrations.stderr}`.trim(),
+      redline: migrations.exitCode == 2 && migrations.stdout.trim().startsWith("{"),
+    };
+  }
 
   const staticCheck = await world.run(
     "python3",
@@ -452,7 +641,10 @@ async function runStaticGates(worktree: string, slotId: number): Promise<{ ok: b
   };
 }
 
-async function runAcceptance(worktree: string, slotId: number): Promise<{ exitCode: number; output: string }> {
+async function runAcceptance(
+  worktree: string,
+  slotId: number,
+): Promise<{ exitCode: number; output: string }> {
   const result = await world.run(
     "python3",
     scriptArgs(skillRoot, "run_checks.py", [
@@ -467,6 +659,34 @@ async function runAcceptance(worktree: string, slotId: number): Promise<{ exitCo
     { output: { tail: 16_384 } },
   );
   return { exitCode: result.exitCode, output: `${result.stdout}\n${result.stderr}`.trim() };
+}
+
+async function runTestGovernance(
+  worktree: string,
+  testerBaseRef: string,
+): Promise<{ exitCode: number; output: string; redline: boolean }> {
+  const governance = await world.run(
+    "python3",
+    [
+      validateTestSuiteScript,
+      "--project-root", worktree,
+      "--role", "tester",
+      "--plan-key", planKey,
+      "--required-acs", loaded.required_acs,
+      "--issue-envelope", envelopePath,
+      "--base-ref", baseRef,
+      "--role-base-ref", testerBaseRef,
+      "--justification-path", `${artifactsDir}/test-diff-justification.md`,
+      "--justification-schema", `${skillRoot}/schemas/test-diff-justification.schema.json`,
+      "--json",
+    ],
+    { output: { tail: 16_384 } },
+  );
+  return {
+    exitCode: governance.exitCode,
+    output: `${governance.stdout}\n${governance.stderr}`.trim(),
+    redline: governance.exitCode === 2 && governance.stdout.trim().startsWith("{"),
+  };
 }
 
 async function checkpointBuilderChanges(worktree: string): Promise<string> {
@@ -521,45 +741,50 @@ async function finalizeWorktree(worktree: string): Promise<void> {
   }
 }
 
-async function validateArtifact(kind: string, path: string): Promise<ArtifactReceipt> {
-  const result = await world.run(
-    "python3",
-    scriptArgs(skillRoot, "validate_artifacts.py", [
-      "--project-root", projectRoot,
-      "--kind", kind,
-      "--path", path,
-      "--plan-key", planKey,
-      "--json",
-    ]),
-    { output: { tail: 16_384 } },
-  );
-  if (result.exitCode == 2 && result.stdout.trim().startsWith("{")) {
-    return { status: "human_redline", exitCode: 2 };
-  }
-  if (result.exitCode != 0) {
-    throw new Error(`${kind} 工件校验失败：\n${result.stdout}\n${result.stderr}`);
-  }
-  return { ...parseJson<ArtifactReceipt>(result.stdout), exitCode: 0 };
+function normalizeFailureRelay(raw: Partial<TestFailureRelay>, round: number, rawOutput: string): TestFailureRelay {
+  const acId = raw.ac_id?.trim() || loaded.required_acs.split(",")[0]?.trim() || "AC-1";
+  const testFile = raw.test_file?.trim() || "tests/unknown";
+  const testName = raw.test_name?.trim() || "acceptance_failure";
+  const expected = raw.expected?.trim() || "acceptance command exit 0";
+  const actual = raw.actual?.trim() || "acceptance command non-zero";
+  return {
+    round,
+    fingerprint:
+      raw.fingerprint?.trim() ||
+      failureFingerprint({ ac_id: acId, test_file: testFile, test_name: testName, expected, actual }),
+    ac_id: acId,
+    test_file: testFile,
+    test_name: testName,
+    repro_command: raw.repro_command?.trim() || "acceptance",
+    expected,
+    actual,
+    raw_output_tail: raw.raw_output_tail?.trim() || tailLines(rawOutput, 50),
+    binary_artifacts: raw.binary_artifacts,
+    testability_request: raw.testability_request,
+  };
 }
 
 function verification(mode: "mock_fake" | "command_adapter"): WorkflowOutcome["verification"] {
   return {
     mode,
-    verified: mode === "mock_fake"
-      ? ["mock runtime 编排", "fake gh/glab 幂等", "状态机与门禁", "槽位释放"]
-      : ["command adapter 命令链", "静态底线与局部验收", "槽位释放"],
-    notCovered: mode === "mock_fake"
-      ? [
-          "真实 Docker/PostgreSQL",
-          "真实目标应用 HTTP+DB 黑盒",
-          "真实远端 PR/push",
-          "跨主机领单原子性",
-        ]
-      : ["跨主机领单原子性"],
+    verified:
+      mode === "mock_fake"
+        ? ["mock runtime 编排", "fake gh/glab 幂等", "8 轮状态机与门禁", "槽位释放"]
+        : ["command adapter 命令链", "静态底线与局部黑盒 8 轮负反馈", "槽位释放"],
+    notCovered:
+      mode === "mock_fake"
+        ? [
+            "真实 Docker/PostgreSQL",
+            "真实目标应用 HTTP+DB 黑盒",
+            "真实远端 PR/push",
+            "跨主机领单原子性",
+          ]
+        : ["跨主机领单原子性"],
   };
 }
 
 let state = initialDeliveryState();
+const trajectory: TrajectoryEntry[] = [];
 let slotAllocated = false;
 let slot: SlotReceipt | null = null;
 let preserveWorktree = false;
@@ -573,6 +798,8 @@ let outcome: WorkflowOutcome = {
   slot_id: null,
   artifacts_dir: artifactsDir,
   reason: "工作流未完成",
+  blackbox_rounds: 0,
+  investigation_rounds: 0,
   cleanup: undefined,
   verification: verification(smokeMode ? "mock_fake" : "command_adapter"),
 };
@@ -620,77 +847,78 @@ try {
     throw new Error(`热环境迁移失败：\n${migrate.stdout}\n${migrate.stderr}`);
   }
 
-  const health = await world.run(
-    "python3",
-    scriptArgs(skillRoot, "run_checks.py", [
-      "--project-root", slot.worktree_path,
-      "--config", `${projectRoot}/.issue-delivery.json`,
-      "--issue-envelope", envelopePath,
-      "--mode", "health",
-      "--plan-key", planKey,
-      "--slot-id", String(slot.slot_id),
-      "--json",
-    ]),
-    { output: { tail: 16_384 } },
-  );
-  if (health.exitCode != 0) {
-    throw new Error(`热环境健康探针失败：\n${health.stdout}\n${health.stderr}`);
+  const bootHealth = await runHealthProbe(slot.worktree_path, slot.slot_id);
+  if (!bootHealth.ok) {
+    throw new Error(`热环境健康探针失败：\n${bootHealth.output}`);
   }
 
   state = transition(state, { type: "preflight_passed" });
   report({ phase: "Phase 0", status: "PASS", planKey, slotId: slot.slot_id, branch });
 
   // ===========================================================================
-  // Phase 1: 切片实现与静态底线
+  // Phase 1: 切片实现与静态底线（常驻 Builder 会话）
   // ===========================================================================
   phase("Phase 1: 切片实现与静态底线");
 
   const builderPersona = await loadPersona("builder");
   const builder = agent(`Builder·${planKey}`, { system: builderPersona });
 
-  while (state.phase === "build" && state.status === "running") {
-    await builder.ask(
-      formatAssignment({
-        id: `BUILD-${planKey}-s${state.staticRound + 1}`,
-        role: "builder",
-        responsibility: `在 ${slot.worktree_path} 中按 Issue envelope 与 docs_anchors 实现当前切片。若处于修复轮，只根据 Evidence Pack 或 Repair Contract 做最小修复。`,
-        inputs: [
-          `${skillRoot}/references/blueprint/00-实现契约与阶段规范.md`,
-          `${skillsRoot}/slice-implementation/SKILL.md`,
-          envelopePath,
-        ],
-        outputs: [`${slot.worktree_path}/<write_paths 内业务代码>`],
-        forbidden: ["严禁写 tests/、docs/ 或 write_paths 之外文件", "严禁放宽验收断言"],
-        doneWhen: ["write_paths、迁移与静态底线门禁通过"],
-      }),
-    );
-
-    const gates = await runStaticGates(slot.worktree_path, slot.slot_id);
-    if (gates.ok) {
-      state = transition(state, { type: "static_passed" });
-      break;
+  async function runBuilderStaticLoop(worktree: string, slotId: number): Promise<boolean> {
+    while (state.phase === "build" && state.status === "running") {
+      const gates = await runStaticGates(worktree, slotId);
+      if (gates.ok) {
+        const postBuildHealth = await runHealthProbe(worktree, slotId);
+        if (!postBuildHealth.ok) {
+          state = transition(state, {
+            type: "blocked",
+            reason: `热重载后环境健康探针失败：\n${postBuildHealth.output}`,
+          });
+          return false;
+        }
+        state = transition(state, { type: "static_passed" });
+        return true;
+      }
+      if (gates.redline) {
+        state = transition(state, {
+          type: "human_redline",
+          reason: `静态底线触发人工红线：\n${gates.output}`,
+        });
+        return false;
+      }
+      state = transition(state, { type: "static_failed" });
+      log(`静态底线第 ${state.staticRound}/${MAX_STATIC_ROUNDS} 轮未通过，原地回传 Builder（不计入 ${MAX_BLACKBOX_ROUNDS} 轮黑盒预算）`);
+      if (state.status === "running") {
+        await builder.ask(`静态底线失败，请原地最小修复后停止：\n${tailLines(gates.output, 60)}`);
+      }
     }
-
-    if (gates.redline) {
-      state = transition(state, { type: "human_redline", reason: `静态底线触发人工红线：\n${gates.output}` });
-      break;
-    }
-
-    state = transition(state, { type: "static_failed" });
-    log(`静态底线第 ${state.staticRound} 轮未通过，回传 Builder 修复`);
-    if (state.status === "running") {
-      await builder.ask(`静态底线失败，请修复后停止：\n${gates.output}`);
-    }
+    return false;
   }
 
+  await builder.ask(
+    formatAssignment({
+      id: `BUILD-${planKey}-init`,
+      role: "builder",
+      responsibility: `在 ${slot.worktree_path} 中按 Issue envelope 与 docs_anchors 实现当前切片。`,
+      inputs: [
+        `${skillRoot}/references/blueprint/00-实现契约与阶段规范.md`,
+        `${skillsRoot}/slice-implementation/SKILL.md`,
+        envelopePath,
+      ],
+      outputs: [`${slot.worktree_path}/<write_paths 内业务代码>`],
+      forbidden: ["严禁写 tests/、docs/ 或 write_paths 之外文件", "严禁放宽验收断言"],
+      doneWhen: ["write_paths、迁移与静态底线门禁通过"],
+    }),
+  );
+  await runBuilderStaticLoop(slot.worktree_path, slot.slot_id);
   report({ phase: "Phase 1", status: state.status === "running" ? "PASS" : state.status, planKey });
+
+  // ===========================================================================
+  // Phase 2 & Phase 3: 8 轮零文件交接负反馈与动态停滞/震荡根因调查
+  // ===========================================================================
   let testerBaseRef = baseRef;
   if (state.status === "running") {
     testerBaseRef = await checkpointBuilderChanges(slot.worktree_path);
-    // =======================================================================
-    // Phase 2: 局部黑盒验收与跨会话直连
-    // =======================================================================
-    phase("Phase 2: 局部黑盒验收与跨会话直连");
+    phase("Phase 2: 局部黑盒验收与零文件直连");
 
     const testerPersona = await loadPersona("tester");
     const tester = agent(`Tester·${planKey}`, { system: testerPersona });
@@ -702,7 +930,7 @@ try {
         formatAssignment({
           id: `TEST-AUTHOR-${planKey}-${round + 1}`,
           role: "tester",
-          responsibility: `先查 tests/FLOWS.md，再为当前 Issue 编写或追加局部黑盒测试。只允许写 tests/ 与 .artifacts/。${lastGovernanceError ? `\n上一轮门禁错误：\n${lastGovernanceError}` : ""}`,
+          responsibility: `按自描述目录树定位受影响能力文件并核对 tests/FLOWS.md，为当前 Issue 编写或追加正反向黑盒测试。只允许写 tests/。${lastGovernanceError ? `\n上一轮门禁错误：\n${lastGovernanceError}` : ""}`,
           inputs: [
             `${skillsRoot}/blackbox-test-governance/SKILL.md`,
             `${slot.worktree_path}/tests/FLOWS.md`,
@@ -715,173 +943,288 @@ try {
         }),
       );
 
-      const governance = await world.run(
-        "python3",
-        [
-          validateTestSuiteScript,
-          "--project-root", slot.worktree_path,
-          "--role", "tester",
-          "--plan-key", planKey,
-          "--required-acs", loaded.required_acs,
-          "--issue-envelope", envelopePath,
-          "--base-ref", baseRef,
-          "--role-base-ref", testerBaseRef,
-          "--justification-path", `${artifactsDir}/test-diff-justification.md`,
-          "--justification-schema", `${skillRoot}/schemas/test-diff-justification.schema.json`,
-          "--json",
-        ],
-        { output: { tail: 16_384 } },
-      );
+      const governance = await runTestGovernance(slot.worktree_path, testerBaseRef);
       if (governance.exitCode === 0) {
         governancePassed = true;
         break;
       }
-      if (governance.exitCode === 2 && governance.stdout.trim().startsWith("{")) {
-        state = transition(state, { type: "human_redline", reason: `测试治理人工红线：\n${governance.stdout}\n${governance.stderr}` });
+      if (governance.redline) {
+        state = transition(state, {
+          type: "human_redline",
+          reason: `测试治理人工红线：\n${governance.output}`,
+        });
         break;
       }
-      lastGovernanceError = `${governance.stdout}\n${governance.stderr}`.trim();
+      lastGovernanceError = governance.output;
     }
 
-    if (governancePassed) {
-      const acceptance = await runAcceptance(slot.worktree_path, slot.slot_id);
-      if (acceptance.exitCode === 0) {
-        state = transition(state, { type: "tests_passed" });
-      } else {
-        while (state.phase === "test" && state.status === "running") {
-          const round = state.directRound + 1;
-          const evidencePath = `${artifactsDir}/r${round}/evidence-pack.json`;
-          await tester.ask(
-            `局部黑盒失败，请 Fail-Fast 打包 Evidence Pack 到 ${evidencePath}。\n` +
-            `必须包含 plan_key、round=${round}、ac_id、test_file、test_name、repro_command、expected、actual、artifacts。\n` +
-            `失败输出：\n${acceptance.output}`,
-          );
-          const evidenceReceipt = await validateArtifact("evidence", evidencePath);
-          if (evidenceReceipt.status === "human_redline") {
-            state = transition(state, { type: "human_redline", reason: `Evidence Pack 人工红线：\n${acceptance.output}` });
-            break;
-          }
-          const fingerprint = evidenceReceipt.fingerprint;
-          if (!fingerprint) throw new Error("Evidence Pack 校验回执缺少 fingerprint");
+    if (!governancePassed && state.status === "running") {
+      state = transition(state, {
+        type: "blocked",
+        reason: `测试治理门禁未通过：\n${lastGovernanceError}`,
+      });
+    }
 
-          state = transition(state, { type: "tests_failed", fingerprint });
-          if (state.phase === "investigate") break;
+    let lastFailureRelay: TestFailureRelay | null = null;
+    let pendingInvestigation: InvestigationRelay | null = null;
 
-          state = transition(state, { type: "direct_repair_started" });
-          await builder.ask(
-            `请根据 Evidence Pack 做最小修复，不修改 tests/ 或放宽断言。证据路径：${evidencePath}\n` +
-            `失败现场：\n${acceptance.output}`,
+    while (state.status === "running" && (state.phase === "test" || state.phase === "build" || state.phase === "investigate")) {
+      if (state.phase === "test") {
+        // L1 targeted retest if we are verifying a prior failure
+        let l1FailedRelay: TestFailureRelay | null = null;
+        if (lastFailureRelay && !state.authorizedTestFix) {
+          const targeted = await tester.ask<TargetedRetestReply>(
+            `[L1 定点复测] 请先仅复跑上一轮失败命令：${lastFailureRelay.repro_command}。\n` +
+            `若通过返回 { "status": "PASS", "summary": "<text>" }；若仍失败直接内存返回 { "status": "FAIL", "summary": "<text>", "relay": TestFailureRelay }（附最后 40–60 行真实输出，无需写中间 JSON 文件）。`,
           );
-          const repairGates = await runStaticGates(slot.worktree_path, slot.slot_id);
-          if (repairGates.redline) {
-            state = transition(state, { type: "human_redline", reason: `直连修复触发人工红线：\n${repairGates.output}` });
-            break;
+          if (targeted.status === "FAIL") {
+            l1FailedRelay = normalizeFailureRelay(
+              targeted.relay ?? {
+                ac_id: lastFailureRelay.ac_id,
+                test_file: lastFailureRelay.test_file,
+                test_name: lastFailureRelay.test_name,
+                repro_command: lastFailureRelay.repro_command,
+                expected: lastFailureRelay.expected,
+                actual: targeted.summary,
+              },
+              state.blackboxRound + 1,
+              targeted.summary,
+            );
           }
-          if (!repairGates.ok) {
-            state = transition(state, { type: "blocked", reason: `直连修复静态底线失败：\n${repairGates.output}` });
-            break;
-          }
-          state = transition(state, { type: "static_passed" });
-          const retest = await runAcceptance(slot.worktree_path, slot.slot_id);
-          if (retest.exitCode === 0) {
-            state = transition(state, { type: "tests_passed" });
-            break;
-          }
-          acceptance.output = retest.output;
         }
-      }
-    } else if (state.status === "running") {
-      state = transition(state, { type: "blocked", reason: `测试治理门禁未通过：\n${lastGovernanceError}` });
-    }
-    report({ phase: "Phase 2", status: state.status, nextPhase: state.phase, planKey });
-  }
 
-  if (state.phase === "investigate" && state.status === "running") {
-    // =======================================================================
-    // Phase 3: 2 轮熔断只读根因调查
-    // =======================================================================
-    phase("Phase 3: 2 轮熔断只读根因调查");
-
-    const before = await world.run("git", ["-C", slot.worktree_path, "status", "--porcelain"], {
-      output: { tail: 16_384 },
-    });
-    const investigatorPersona = await loadPersona("investigator");
-    const investigator = agent(`Investigator·${planKey}`, { system: investigatorPersona });
-    const verdict = await investigator.ask<InvestigationVerdict>(
-      formatAssignment({
-        id: `INVESTIGATE-${planKey}-r${state.investigationRound + 1}`,
-        role: "investigator",
-        responsibility: `全新只读上下文，三角比对 Evidence Pack、代码 diff 与 docs_anchors，定位根因或确认设计矛盾。Repair Contract 只能写 ${artifactsDir}/investigation/repair-contract.json；DCR 只能写 ${dcrArtifactPath(artifactsDir)}。`,
-        inputs: [
-          `${skillsRoot}/readonly-root-cause-investigation/SKILL.md`,
-          `${skillRoot}/schemas/repair-contract.schema.json`,
-          envelopePath,
-          `${artifactsDir}/r1/evidence-pack.json`,
-          `${artifactsDir}/r2/evidence-pack.json`,
-        ],
-        outputs: [`${artifactsDir}/investigation/repair-contract.json`, dcrArtifactPath(artifactsDir)],
-        forbidden: ["业务代码、tests/、docs/ 零写入", "只允许写 .artifacts/ 或仓库外 artifact"],
-        doneWhen: ["返回 repair、design_conflict 或 blocked，并给出精确路径"],
-      }),
-    );
-    const after = await world.run("git", ["-C", slot.worktree_path, "status", "--porcelain"], {
-      output: { tail: 16_384 },
-    });
-    if (before.exitCode != 0 || after.exitCode != 0 || before.stdout !== after.stdout) {
-      state = transition(state, { type: "blocked", reason: "Investigator 违反只读约束或 git status 校验失败" });
-    } else {
-      state = transition(state, { type: "investigation_started" });
-      if (verdict.verdict === "design_conflict") {
-        detectedDcrPath = verdict.dcr_path || dcrArtifactPath(artifactsDir);
-        state = transition(state, { type: "design_conflict", reason: verdict.summary });
-      } else if (verdict.verdict === "blocked" || !verdict.repair_contract_path) {
-        state = transition(state, { type: "blocked", reason: verdict.summary });
-      } else {
-        const repairReceipt = await validateArtifact("repair", verdict.repair_contract_path);
-        if (repairReceipt.status === "human_redline") {
-          state = transition(state, { type: "human_redline", reason: `Repair Contract 人工红线：\n${verdict.summary}` });
-        } else {
-          state = transition(state, { type: "repair_contract_received" });
-          const repairTester = agent(`Tester·${planKey}·repair`, { system: await loadPersona("tester") });
-        while (state.phase === "build" && state.status === "running") {
-          await builder.ask(
-            `按 Repair Contract 做最小修复：${verdict.repair_contract_path}\n${verdict.summary}`,
-          );
-          const repairGates = await runStaticGates(slot.worktree_path, slot.slot_id);
-          if (repairGates.redline) {
-            state = transition(state, { type: "human_redline", reason: `Repair Contract 修复触发人工红线：\n${repairGates.output}` });
-            break;
-          }
-          if (!repairGates.ok) {
-            state = transition(state, { type: "static_failed" });
-            if (state.status === "running") {
-              await builder.ask(`Repair Contract 修复后静态底线失败：\n${repairGates.output}`);
+        if (!l1FailedRelay) {
+          // L2 full impacted capability suite
+          const acceptance = await runAcceptance(slot.worktree_path, slot.slot_id);
+          if (acceptance.exitCode === 0) {
+            // L3 exit governance & final static gate before publish
+            const finalGov = await runTestGovernance(slot.worktree_path, testerBaseRef);
+            if (finalGov.redline) {
+              state = transition(state, {
+                type: "human_redline",
+                reason: `出口测试治理门禁触发人工红线：\n${finalGov.output}`,
+              });
+              break;
             }
-            continue;
-          }
-          state = transition(state, { type: "static_passed" });
-          const retest = await runAcceptance(slot.worktree_path, slot.slot_id);
-          if (retest.exitCode === 0) {
+            if (finalGov.exitCode !== 0) {
+              state = transition(state, {
+                type: "blocked",
+                reason: `出口测试治理门禁未通过：\n${finalGov.output}`,
+              });
+              break;
+            }
             state = transition(state, { type: "tests_passed" });
+            trajectory.push({
+              round: state.blackboxRound + 1,
+              phase: "Phase 2",
+              verdict: "PASS",
+              summary: "L1/L2 局部黑盒与 L3 六项治理门禁全绿",
+            });
             break;
           }
 
-          const round = state.repairRound + 1;
-          const evidencePath = `${artifactsDir}/investigation/r${round}/evidence-pack.json`;
-          await repairTester.ask(`Repair Contract 复验仍失败，请写 Evidence Pack 到 ${evidencePath}。\n${retest.output}`);
-          const evidenceReceipt = await validateArtifact("evidence", evidencePath);
-          if (evidenceReceipt.status === "human_redline") {
-            state = transition(state, { type: "human_redline", reason: `Evidence Pack 人工红线：\n${retest.output}` });
+          // Fail-Fast: ask Tester for structured in-memory TestFailureRelay (zero intermediate JSON file)
+          const rawRelay = await tester.ask<Partial<TestFailureRelay>>(
+            `局部黑盒验收失败（第 ${state.blackboxRound + 1}/${MAX_BLACKBOX_ROUNDS} 轮）。请直接在内存中返回结构化 TestFailureRelay JSON` +
+            `（包含 fingerprint、ac_id、test_file、test_name、repro_command、expected、actual、raw_output_tail、binary_artifacts、testability_request），无需写中间 JSON 文件。\n` +
+            `真实输出尾部：\n${tailLines(acceptance.output, 60)}`,
+          );
+          l1FailedRelay = normalizeFailureRelay(rawRelay, state.blackboxRound + 1, acceptance.output);
+        }
+
+        lastFailureRelay = l1FailedRelay;
+        const madeProgress =
+          state.lastFailureFingerprint !== "" &&
+          state.lastFailureFingerprint !== l1FailedRelay.fingerprint &&
+          !state.seenFingerprints.includes(l1FailedRelay.fingerprint);
+
+        state = transition(state, {
+          type: "tests_failed",
+          fingerprint: l1FailedRelay.fingerprint,
+          madeProgress,
+        });
+        trajectory.push({
+          round: state.blackboxRound,
+          phase: "Phase 2",
+          fingerprint: l1FailedRelay.fingerprint,
+          summary: `${l1FailedRelay.ac_id} ${l1FailedRelay.test_name}: ${l1FailedRelay.actual}`,
+        });
+
+        if (state.status !== "running" || state.phase === "investigate") {
+          continue;
+        }
+
+        // Direct in-memory relay to Builder with up to MAX_CLARIFY_TURNS inline clarifications
+        state = transition(state, { type: "direct_repair_started" });
+        let builderReply = await builder.ask<BuilderRepairReply>(
+          `[内存直连修复 第 ${state.blackboxRound}/${MAX_BLACKBOX_ROUNDS} 轮] 请根据 Tester 回传的 TestFailureRelay 原地最小修复，严禁修改 tests/ 或放宽断言。\n` +
+          `若需向 Tester 澄清复现细节、data-testid 或造数前提，返回 { "status": "need_clarification", "question": "<text>", "summary": "<text>" }（本轮最多 ${MAX_CLARIFY_TURNS} 次）。\n` +
+          `TestFailureRelay：\n${JSON.stringify(l1FailedRelay, null, 2)}`,
+        );
+
+        let clarifyTurns = 0;
+        while (
+          builderReply.status === "need_clarification" &&
+          builderReply.question &&
+          clarifyTurns < MAX_CLARIFY_TURNS
+        ) {
+          clarifyTurns += 1;
+          const testerAnswer = await tester.ask(
+            `[内联澄清 ${clarifyTurns}/${MAX_CLARIFY_TURNS}] Builder 追问：${builderReply.question}\n` +
+            `请仅就复现事实、data-testid 或 fixture 契约作答；严禁放宽任何业务断言。`,
+          );
+          builderReply = await builder.ask<BuilderRepairReply>(
+            `Tester 澄清答复：${String(testerAnswer)}\n请继续完成最小修复并返回 { "status": "fixed" | "need_clarification" | "design_conflict", "summary": "<text>" }。`,
+          );
+        }
+
+        if (builderReply.status === "design_conflict") {
+          state = transition(state, { type: "design_conflict", reason: builderReply.summary });
+          break;
+        }
+
+        await runBuilderStaticLoop(slot.worktree_path, slot.slot_id);
+        if (state.status === "running") {
+          testerBaseRef = await checkpointBuilderChanges(slot.worktree_path);
+        }
+        continue;
+      }
+
+      if (state.phase === "investigate") {
+        // ===================================================================
+        // Phase 3: 停滞/震荡触发全新只读根因调查
+        // ===================================================================
+        phase("Phase 3: 停滞/震荡触发只读根因调查");
+
+        const preInvestigateHealth = await runHealthProbe(slot.worktree_path, slot.slot_id);
+        if (!preInvestigateHealth.ok) {
+          state = transition(state, {
+            type: "blocked",
+            reason: `进入根因调查前检测到热环境异常：\n${preInvestigateHealth.output}`,
+          });
+          break;
+        }
+
+        const before = await world.run("git", ["-C", slot.worktree_path, "status", "--porcelain"], {
+          output: { tail: 16_384 },
+        });
+        const investigatorPersona = await loadPersona("investigator");
+        const investigator = agent(`Investigator·${planKey}-r${state.investigationRound + 1}`, {
+          system: investigatorPersona,
+        });
+        state = transition(state, { type: "investigation_started" });
+
+        const invRelay = await investigator.ask<InvestigationRelay>(
+          formatAssignment({
+            id: `INVESTIGATE-${planKey}-r${state.investigationRound}`,
+            role: "investigator",
+            responsibility: `全新只读上下文，基于历史收敛轨迹、最新 TestFailureRelay、代码 diff 与 docs_anchors 三角比对，直接在内存中返回结构化 InvestigationRelay（verdict 为 code_defect / test_defect / design_conflict / environment_blocker）。仅在 design_conflict 时将 DCR 落盘至 ${dcrArtifactPath(artifactsDir)}。`,
+            inputs: [
+              `${skillsRoot}/readonly-root-cause-investigation/SKILL.md`,
+              envelopePath,
+              `历史轨迹：\n${renderTrajectoryLedger(trajectory)}`,
+              `最新失败现场：\n${JSON.stringify(lastFailureRelay, null, 2)}`,
+            ],
+            outputs: [
+              "内存返回 InvestigationRelay JSON（零中间 repair-contract.json 文件）",
+              `仅 design_conflict 时输出 ${dcrArtifactPath(artifactsDir)}`,
+            ],
+            forbidden: ["业务代码、tests/、docs/ 零写入", "只允许在 design_conflict 时写 DCR 到 .artifacts/"],
+            doneWhen: ["返回明确 verdict、root_cause_key、docs_anchor_refs、evidence_refs 与最小修复范围"],
+          }),
+        );
+
+        const after = await world.run("git", ["-C", slot.worktree_path, "status", "--porcelain"], {
+          output: { tail: 16_384 },
+        });
+        if (before.exitCode != 0 || after.exitCode != 0 || before.stdout !== after.stdout) {
+          state = transition(state, {
+            type: "blocked",
+            reason: "Investigator 违反只读约束或 git status 校验失败",
+          });
+          break;
+        }
+
+        pendingInvestigation = invRelay;
+        trajectory.push({
+          round: state.blackboxRound,
+          phase: `Phase 3 (r${state.investigationRound})`,
+          verdict: invRelay.verdict,
+          summary: `${invRelay.root_cause_key}: ${invRelay.root_cause}`,
+        });
+
+        if (invRelay.verdict === "design_conflict") {
+          detectedDcrPath = invRelay.dcr_path || dcrArtifactPath(artifactsDir);
+        }
+
+        state = transition(state, {
+          type: "investigation_verdict",
+          verdict: invRelay.verdict,
+          rootCauseKey: invRelay.root_cause_key || `root-${state.investigationRound}`,
+          reason: invRelay.root_cause,
+        });
+        report({
+          phase: "Phase 3",
+          status: state.status,
+          verdict: invRelay.verdict,
+          investigationRound: state.investigationRound,
+          planKey,
+        });
+
+        if (state.status !== "running") {
+          break;
+        }
+
+        if (invRelay.verdict === "code_defect") {
+          await builder.ask(
+            `[Investigator 根因裁决 code_defect] 请严格按以下内存裁决做最小修复（同根因上限 ${MAX_POST_INVESTIGATOR_SAME_ROOT} 轮）：\n` +
+            `${JSON.stringify(invRelay, null, 2)}`,
+          );
+          await runBuilderStaticLoop(slot.worktree_path, slot.slot_id);
+          if (state.status === "running") {
+            testerBaseRef = await checkpointBuilderChanges(slot.worktree_path);
+          }
+        } else if (invRelay.verdict === "test_defect") {
+          await tester.ask(
+            `[Investigator 授权 test_defect] 只读调查确认当前测试断言与 docs_anchors 存在偏差。现正式授权按以下裁决修正对应测试断言；若改动存量测试，必须同步更新 ${artifactsDir}/test-diff-justification.md：\n` +
+            `${JSON.stringify(invRelay, null, 2)}`,
+          );
+          const postFixGov = await runTestGovernance(slot.worktree_path, testerBaseRef);
+          if (postFixGov.redline) {
+            state = transition(state, {
+              type: "human_redline",
+              reason: `test_defect 修正后触发测试治理人工红线：\n${postFixGov.output}`,
+            });
             break;
           }
-          const fingerprint = evidenceReceipt.fingerprint;
-          if (!fingerprint) throw new Error("Evidence Pack 校验回执缺少 fingerprint");
-          state = transition(state, { type: "tests_failed", fingerprint });
+          if (postFixGov.exitCode !== 0) {
+            state = transition(state, {
+              type: "blocked",
+              reason: `test_defect 修正后测试治理门禁未通过：\n${postFixGov.output}`,
+            });
+            break;
+          }
+        }
+        continue;
+      }
+
+      if (state.phase === "build") {
+        await runBuilderStaticLoop(slot.worktree_path, slot.slot_id);
+        if (state.status === "running") {
+          testerBaseRef = await checkpointBuilderChanges(slot.worktree_path);
         }
       }
     }
-    report({ phase: "Phase 3", status: state.status, verdict: verdict.verdict, planKey });
-    }
+
+    report({
+      phase: "Phase 2",
+      status: state.status,
+      nextPhase: state.phase,
+      blackboxRounds: state.blackboxRound,
+      investigationRounds: state.investigationRound,
+      lastInvestigation: pendingInvestigation?.verdict ?? "none",
+      planKey,
+    });
   }
 
   if (state.phase === "publish" && state.status === "running") {
@@ -921,13 +1264,21 @@ try {
       slot_id: slot.slot_id,
       artifacts_dir: artifactsDir,
       pr_url: pr.pr_url,
+      blackbox_rounds: state.blackboxRound,
+      investigation_rounds: state.investigationRound,
       cleanup: undefined,
       verification: verification(smokeMode ? "mock_fake" : "command_adapter"),
     };
   } else {
-    preserveWorktree = state.status === "wait_human" || state.status === "blocked" || state.status === "blocked::design";
+    preserveWorktree =
+      state.status === "wait_human" || state.status === "blocked" || state.status === "blocked::design";
     outcome = {
-      status: state.status === "wait_human" ? "wait_human" : (state.status === "blocked::design" ? "blocked::design" : "blocked"),
+      status:
+        state.status === "wait_human"
+          ? "wait_human"
+          : state.status === "blocked::design"
+            ? "blocked::design"
+            : "blocked",
       plan_key: planKey,
       issue_ref: loaded.issue_ref,
       claim_ref: loaded.claim_ref,
@@ -936,6 +1287,8 @@ try {
       artifacts_dir: artifactsDir,
       dcr_path: detectedDcrPath || undefined,
       reason: state.reason,
+      blackbox_rounds: state.blackboxRound,
+      investigation_rounds: state.investigationRound,
       cleanup: undefined,
       verification: verification(smokeMode ? "mock_fake" : "command_adapter"),
     };
@@ -952,6 +1305,8 @@ try {
     slot_id: slot?.slot_id ?? null,
     artifacts_dir: artifactsDir,
     reason: message,
+    blackbox_rounds: state.blackboxRound,
+    investigation_rounds: state.investigationRound,
     cleanup: undefined,
     verification: verification(smokeMode ? "mock_fake" : "command_adapter"),
   };
@@ -986,10 +1341,16 @@ const summary = [
   `- Claim：${outcome.claim_ref}`,
   `- 分支：\`${outcome.branch}\``,
   `- Slot：${outcome.slot_id ?? "not_allocated"}`,
+  `- 黑盒负反馈轮次：${outcome.blackbox_rounds} / ${MAX_BLACKBOX_ROUNDS}`,
+  `- 根因调查次数：${outcome.investigation_rounds}`,
   `- PR/MR：${outcome.pr_url ?? "not_created"}`,
   `- DCR：${outcome.dcr_path ?? "none"}`,
   `- 原因：${outcome.reason ?? "无"}`,
   `- Cleanup：${JSON.stringify(outcome.cleanup ?? {})}`,
+  "",
+  "## 收敛轨迹（Trajectory Ledger）",
+  "",
+  renderTrajectoryLedger(trajectory),
   "",
   "## 验证边界",
   "",
@@ -998,7 +1359,7 @@ const summary = [
 ].join("\n");
 await artifact.markdown("delivery-summary", summary, {
   title: `WF-E1 交付结果 (${planKey})`,
-  description: "单 Issue 切片交付状态、清理结果与验证边界",
+  description: "单 Issue 切片交付状态、收敛轨迹、清理结果与验证边界",
   primary: true,
 });
 

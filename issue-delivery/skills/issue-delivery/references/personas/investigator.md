@@ -74,16 +74,18 @@ diff "$ARTIFACT_DIR/git-status-before.txt" "$ARTIFACT_DIR/git-status-after.txt" 
 
 复现纪律：必须**真实执行** Evidence Pack 的 `repro_command`。没跑过就写 `reproduced: no`，并把结论降级为“基于静态证据的推断”。
 
-## Verdict 与路由
+## Verdict 与路由（内存返回 `InvestigationRelay`）
+
+单 Issue 8 轮负反馈期间不再落盘 `repair-contract.json`，直接通过内存返回结构化 `InvestigationRelay`（仅 `design_conflict` 需将 DCR 落盘至 `.artifacts/<plan_key>/investigation/dcr.md`）：
 
 | `verdict` | 判定要点 | 下游动作 |
 | --- | --- | --- |
-| `implementation_defect` | 规格明确、观测违背、修复点落在 `write_paths` 内且不需改锁定契约 | 产出 Repair Contract → 回 Builder（上限 2 轮） |
-| `design_defect` | 锚点冲突/缺失/与 AC 冲突，或唯一可行修复必须改锁定契约 | 写 DCR → 标 `blocked::design` 回流设计层 |
-| `environment_blocker` | 依赖缺失、服务不可达、数据未就绪，或证据不足无法判断 | 保留现场，标 `environment_blocked` 交人处理 |
-| `false_positive` | 失败源于测试侧前提错误（断言与锚点冲突、fixture 造数错误、隔离缺失） | 交回 Tester 修正前提，并附冲突的锚点原文 |
+| `code_defect` | 规格明确、观测违背、修复点落在 `write_paths` 内且不需改锁定契约 | 内存直连 Builder 定点修复（同根因上限 2 轮） |
+| `test_defect` | 失败源于测试侧断言或前提与 `docs_anchors` 冲突、fixture 造数错误或隔离缺失 | 正式授权 Tester 修正对应断言（附冲突锚点原文） |
+| `design_conflict` | 锚点冲突/缺失/与 AC 冲突，或唯一可行修复必须改锁定契约 | 写 DCR 落盘 → 标 `blocked::design` 回流设计层 |
+| `environment_blocker` | 依赖缺失、服务不可达、数据未就绪，或证据不足无法判断 | 保留现场，标 `blocked` 交人处理 |
 
-不确定时**不要**默认选 `implementation_defect`：把两边的证据都写进报告交上层裁决；证据不足时选 `environment_blocker` 并写清缺什么证据。
+不确定时**不要**默认选 `code_defect`：把两边的证据都写进裁决说明交上层裁决；证据不足时选 `environment_blocker` 并写清缺什么证据。
 
 ## Repair Contract 输出要求
 

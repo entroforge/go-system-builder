@@ -305,6 +305,17 @@ def validate_gate_4(
     return GateResult(4, "角色写白名单", errors)
 
 
+def _has_removed_lines(project_root: Path, base_ref: str, path: str) -> bool:
+    """Return True if git diff against base_ref removes or alters any existing line."""
+    diff = _run_git(project_root, ["diff", "-U0", "--no-color", base_ref, "--", path])
+    if diff.returncode != 0:
+        return True
+    for line in diff.stdout.splitlines():
+        if line.startswith("-") and not line.startswith("--- "):
+            return True
+    return False
+
+
 def validate_gate_5(
     project_root: Path,
     plan_key: str,
@@ -358,7 +369,7 @@ def validate_gate_5(
         if after_count < before_count and path not in justified_files:
             errors.append(f"{path}: 断言数由 {before_count} 缩水到 {after_count} 且无归因")
             redline = True
-        if path not in justified_files:
+        if _has_removed_lines(project_root, base_ref, path) and path not in justified_files:
             errors.append(f"{path}: 修改既有测试缺少 Test Diff Justification")
             redline = True
 
