@@ -11,7 +11,7 @@ from pathlib import Path
 
 SKILL_ROOT = Path(__file__).resolve().parents[1]
 SKILLS_ROOT = SKILL_ROOT.parent
-RESOURCE_ROOT = None if SKILLS_ROOT.parent.name == ".agents" else SKILL_ROOT.parents[1]
+RESOURCE_ROOT = None if SKILLS_ROOT.parent.name == ".agents" else SKILL_ROOT.parents[2]
 BODY = SKILL_ROOT / "tools" / "workflow-kit" / "issue-delivery.body.ts"
 SCRIPTS = SKILL_ROOT / "scripts"
 

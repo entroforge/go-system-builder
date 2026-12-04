@@ -31,7 +31,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 PACKAGE_ROOT = SCRIPT_DIR.parent
 SKILL_ROOT = PACKAGE_ROOT
 SKILLS_ROOT = PACKAGE_ROOT.parent
-RESOURCE_ROOT = None if SKILLS_ROOT.parent.name == ".agents" else PACKAGE_ROOT.parents[1]
+RESOURCE_ROOT = None if SKILLS_ROOT.parent.name == ".agents" else PACKAGE_ROOT.parents[2]
 
 _JSON_SCHEMA_DIR = SKILL_ROOT / "tools"
 if not (_JSON_SCHEMA_DIR / "json_schema.py").is_file() and RESOURCE_ROOT is not None:

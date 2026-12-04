@@ -255,7 +255,7 @@ export class RealGitRemediationAdapter implements RemediationAdapter {
       "utf8",
     );
     return run("python3", [
-      join(PROJECT_ROOT, "skills/issue-delivery/scripts/validate_write_scope.py"),
+      join(PROJECT_ROOT, "../issue-delivery/skills/issue-delivery/scripts/validate_write_scope.py"),
       "--project-root",
       worktreePath,
       "--issue-envelope",
