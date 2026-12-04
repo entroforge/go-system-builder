@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "worktreeRoot": "../.worktrees",
+  "slot": {
+    "min": 0,
+    "max": 3,
+    "apiBasePort": 18000,
+    "webBasePort": 15000
+  },
+  "runtime": {
+    "adapter": "mock"
+  },
+  "checks": {
+    "static": [["python3", "-c", "print('static ok')"]],
+    "acceptance": [["python3", "-c", "print('acceptance ok')"]]
+  }
+}

@@ -1,0 +1,126 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentic-admin-spec.local/schemas/01A-orca.schema.json",
+  "title": "Stage 1a OOUX & ORCA Matrix Contract",
+  "description": "01A 与 02C 第五节产出的对象、NOM 嵌套关系、RBAC+ABAC 四元组与三层校验契约",
+  "type": "object",
+  "required": [
+    "moduleId",
+    "objects",
+    "nomMatrix",
+    "rbacAbacMatrix",
+    "objectMaps"
+  ],
+  "properties": {
+    "moduleId": { "type": "string", "minLength": 2 },
+    "objects": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["name", "isFirstClass", "sipCheck"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "isFirstClass": { "type": "boolean" },
+          "parentObject": { "type": ["string", "null"] },
+          "sipCheck": {
+            "type": "object",
+            "required": ["structure", "instances", "purpose"],
+            "properties": {
+              "structure": { "type": "boolean" },
+              "instances": { "type": "boolean" },
+              "purpose": { "type": "boolean" }
+            }
+          }
+        }
+      }
+    },
+    "nomMatrix": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["fromObject", "toObject", "cardinality", "cascadeRule"],
+        "properties": {
+          "fromObject": { "type": "string", "minLength": 1 },
+          "toObject": { "type": "string", "minLength": 1 },
+          "cardinality": { "type": "string", "enum": ["0..1", "1..1", "0..N", "1..N", "N..N"] },
+          "cascadeRule": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "rbacAbacMatrix": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["role", "object", "action", "actionType", "rowScope", "fieldMasks"],
+        "properties": {
+          "role": { "type": "string", "minLength": 1 },
+          "object": { "type": "string", "minLength": 1 },
+          "action": { "type": "string", "minLength": 1 },
+          "actionType": { "type": "string", "enum": ["READ_LIST", "READ_DETAIL", "WRITE"] },
+          "rowScope": { "type": "string", "minLength": 1 },
+          "fieldMasks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["field", "maskPattern", "auditOnReveal"],
+              "properties": {
+                "field": { "type": "string" },
+                "maskPattern": { "type": "string" },
+                "auditOnReveal": { "type": "boolean" }
+              }
+            }
+          },
+          "negativeCases": {
+            "type": "object",
+            "description": "写操作必须具备四类反例（Gate 1A 校验）",
+            "properties": {
+              "L0_formatOutOfBounds": { "type": "string" },
+              "L1_crossFieldConflict": { "type": "string" },
+              "L1_invalidState": { "type": "string" },
+              "L2_concurrencyBreach": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "objectMaps": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["object", "fields"],
+        "properties": {
+          "object": { "type": "string", "minLength": 1 },
+          "fields": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": ["name", "category", "dataType", "sensitivity", "validation"],
+              "properties": {
+                "name": { "type": "string", "minLength": 1 },
+                "category": { "type": "string", "enum": ["CORE_CONTENT", "METADATA"] },
+                "dataType": { "type": "string", "minLength": 1 },
+                "sensitivity": {
+                  "type": "string",
+                  "enum": ["NORMAL", "MONEY", "STOCK", "UNIQUE_ID", "STATE", "PII"]
+                },
+                "validation": {
+                  "type": "object",
+                  "required": ["L0_syntactic", "L1_semantic", "L2_db_constraint"],
+                  "properties": {
+                    "L0_syntactic": { "type": "string" },
+                    "L1_semantic": { "type": "string" },
+                    "L2_db_constraint": { "type": "string" }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

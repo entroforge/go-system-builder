@@ -1,43 +1,28 @@
 ---
 name: structured-logging
-description: Use when application logging, log schemas, correlation, redaction, audit events, or log retention change
+description: Use when application logging, Go slog schemas, trace correlation, redaction, or Evidence Pack server log diagnostics change
 category: best-practice
-version: 0.3.0
+version: 2.0.0
 ---
 # Structured Logging
-## Authority
-Quality guidance only. Security and data-handling policy remain in `docs/rules/security.md`; stage routing remains in `docs/control/agent-protocol.md`.
-## Applicability
-Apply to application logs, structured fields, correlation IDs, audit records, redaction, log levels, or operational diagnostics.
-## Required Inputs
-Read operational requirements, data classification, error model, trace/correlation design, and retention policy.
-## Quality Criteria
-Log actionable context, preserve correlation, avoid secrets and sensitive data, keep event schemas stable, and make severity meaningful.
-## Outputs
-One observable implementation or scoped logging review conclusion.
-## N/A Criteria
-N/A when no log-producing path, log schema, or operational diagnostic changes.
-## Stop Conditions
-Correct correlation, sensitive-data handling and control-flow interference within the assigned logging change. Stop an unsafe disclosure attempt and preserve evidence; escalate an actual missing policy or out-of-scope decision rather than treating ordinary instrumentation defects as approval gates.
-## Non-Goals
-Do not treat logs as a replacement for user-facing error contracts or metrics.
 
-## Operating Procedure
-1. Define the event name, severity, correlation id, safe identifiers, outcome, and retention/classification before adding a log call.
-2. Derive a logger from context at request/job entry and group subsystem fields; use typed attributes rather than interpolating unstructured payloads.
-3. Apply redaction at the logging boundary and add tests for secret/token/PII-bearing error paths.
-4. Verify output schema, sampling/level behavior, and incident correlation without relying on logs for control flow.
+Structured logging conventions for observable backend services and black-box Failure Evidence Pack diagnostics. Security/PII classification rules remain authoritative in `docs/01-foundation/shared-contracts/`.
 
-## Evidence Checklist
-- Event-schema field list, classification/redaction policy, and correlation propagation path.
-- Example redacted output for success and failure.
-- Tests or inspection evidence for no secret/PII leakage.
+## Core Rules
+1. **Structured JSON with Consistent Fields**: Use Go `log/slog` (JSON handler) with stable snake_case keys (`ts`, `level`, `msg`, `trace_id`, `request_id`, `subsystem`, `actor_id`, `status`, `latency_ms`, `err_code`). Avoid unstructured string interpolation.
+2. **Context-Derived Logger & Correlation**: Inject a request-scoped logger with `trace_id` / `request_id` at the HTTP/job entry middleware and propagate it via `context.Context` across handlers, services, and DB calls.
+3. **Time-Window Diagnosability (Evidence Pack Friendly)**: Emit ISO-8601 UTC timestamps and include HTTP method, route template, status code, and domain error code on non-2xx responses so E2E Tester and Investigator can slice exact `server_log_window` excerpts cleanly.
+4. **Strict Redaction at the Logging Boundary**: Never log raw request/response bodies containing passwords, JWTs, API keys, payment credentials, or unredacted PII. Use typed redacting wrappers or explicit allowlists.
+5. **Meaningful Levels**: `INFO` for lifecycle and request summaries, `WARN` for expected client/business rejections or recoverable retries, `ERROR` for unexpected server failures (always paired with returned errors/metrics, never as a silent sink).
 
 ## Common Failure Modes
-- Request bodies, JWTs, credentials, or raw errors are logged unchanged.
-- The same event uses different field names across services and cannot be queried reliably.
-- A log call becomes the only observation of a failure while metrics/traces/returned error are absent.
+- Logging full `Authorization` headers, cookies, JWTs, or raw struct dumps containing secrets.
+- Inconsistent field names (`reqId` vs `request_id`) breaking log filtering during incident triage.
+- Swallowing errors with `slog.Error(...)` without returning or surfacing the failure.
+
+## Verification Checklist
+- Request entry middleware attaches `trace_id`/`request_id` and logs UTC ISO-8601 JSON entries.
+- Failure paths emit structured error codes without leaking secrets, tokens, or PII.
 
 ## Primary Sources
 - [Go `log/slog`](https://pkg.go.dev/log/slog)
-- [Project security rule](../../docs/rules/security.md)

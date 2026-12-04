@@ -1,0 +1,29 @@
+{
+  "schema_version": "1.0",
+  "event_id": "evt-review-request-changes-001",
+  "trigger": "review_request_changes",
+  "pr_number": 201,
+  "issue": {
+    "issue_number": 101,
+    "plan_key": "DEMO-01",
+    "branch": "feat/DEMO-01-pr-remediation",
+    "write_paths": ["src/demo/", "migrations/"],
+    "docs_anchors": ["docs/demo/SPEC.md#api-contract"],
+    "required_acs": ["AC-1", "AC-2"]
+  },
+  "repro_argv": ["python3", "-m", "unittest", "tests.api.demo"],
+  "review": {
+    "state": "request_changes",
+    "comments": [
+      {
+        "id": "event-comment-1",
+        "platform_id": "platform-comment-9001",
+        "path": "src/demo/orders.py",
+        "line": 42,
+        "body": "请补齐并发创建订单时的唯一约束处理。"
+      }
+    ]
+  },
+  "cumulative_rounds": 0,
+  "same_failure_rounds": 0
+}

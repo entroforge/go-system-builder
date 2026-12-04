@@ -1,0 +1,160 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://go-system-builder.local/schemas/issues-plan.schema.json",
+  "title": "Platform-Agnostic Issues Plan & Auto-Derived Execution Profile DAG",
+  "type": "object",
+  "required": ["schema_version", "plan_version", "milestones", "issues"],
+  "properties": {
+    "schema_version": { "type": "string", "const": "2.0" },
+    "plan_version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+    "milestones": {
+      "type": "array",
+      "minItems": 1,
+      "description": "计划内部分组（演进波次 / 子系统批次）。远端 Milestone 同步能力已下线，本契约不再提供 external_milestone_ref。",
+      "items": {
+        "type": "object",
+        "required": ["id", "title", "wave", "subsystems"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "title": { "type": "string", "minLength": 1 },
+          "wave": { "type": "integer", "minimum": 0 },
+          "subsystems": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    "issues": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "plan_key",
+          "milestone_id",
+          "subsystem_id",
+          "change_class",
+          "slice_type",
+          "estimated_scope",
+          "risk_tags",
+          "title",
+          "labels",
+          "depends_on",
+          "write_paths",
+          "docs_anchors",
+          "summary",
+          "out_of_scope",
+          "acceptance_criteria",
+          "external_issue_ref"
+        ],
+        "properties": {
+          "plan_key": { "type": "string", "pattern": "^[A-Z0-9]+-[A-Z0-9-]+$" },
+          "milestone_id": { "type": "string", "minLength": 1 },
+          "subsystem_id": { "type": "string", "minLength": 1 },
+          "change_class": { "type": "string", "enum": ["A", "B", "C"] },
+          "slice_type": {
+            "type": "string",
+            "enum": ["shared_infra", "contract_stub", "steel_thread", "vertical_slice", "spike", "verification"]
+          },
+          "estimated_scope": { "type": "string", "enum": ["S", "M", "L", "XL"] },
+          "split_waiver_reason": { "type": ["string", "null"] },
+          "tier_override": { "type": ["string", "null"], "enum": ["T1", "T2", "T3", "T4", null] },
+          "difficulty_tier": { "type": "string", "enum": ["T1", "T2", "T3", "T4"] },
+          "parallel_group": { "type": ["string", "null"] },
+          "risk_tags": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "security_auth",
+                "payment_money",
+                "data_migration",
+                "concurrency",
+                "state_machine",
+                "cross_subsystem",
+                "ui_e2e",
+                "breaking_api"
+              ]
+            }
+          },
+          "required_blocks": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "worktree_build",
+                "fast_check",
+                "strong_check",
+                "independent_review",
+                "e2e_browser_verify",
+                "readonly_investigate",
+                "confirmer_triage",
+                "security_migration_audit",
+                "pr_ci_gate",
+                "human_release_gate"
+              ]
+            }
+          },
+          "human_gates": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "title": { "type": "string", "minLength": 5 },
+          "labels": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string" }
+          },
+          "depends_on": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "related_to": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "write_paths": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "docs_anchors": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "summary": { "type": "string", "minLength": 5 },
+          "out_of_scope": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "acceptance_criteria": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": ["id", "description", "verify_type", "command"],
+              "properties": {
+                "id": { "type": "string", "minLength": 1 },
+                "description": { "type": "string", "minLength": 1 },
+                "verify_type": { "type": "string", "enum": ["unit", "contract", "e2e", "ci_fitness"] },
+                "command": { "type": "string", "minLength": 1 }
+              }
+            }
+          },
+          "verification_commands": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "external_issue_ref": { "type": ["string", "null"] }
+        }
+      }
+    },
+    "computed_schedule": {
+      "type": "object",
+      "properties": {
+        "topo_order": { "type": "array", "items": { "type": "string" } },
+        "ready_frontier": { "type": "array", "items": { "type": "string" } },
+        "critical_path": { "type": "array", "items": { "type": "string" } }
+      }
+    }
+  }
+}

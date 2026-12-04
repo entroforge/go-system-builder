@@ -1,0 +1,31 @@
+{
+  "repository": "acme/repo",
+  "pr": {
+    "number": 46,
+    "commit_sha": "4123456789abcdef0123456789abcdef01234567",
+    "base": "main",
+    "head": "feat/11-reject",
+    "title": "T4 auth change with IDOR",
+    "body": "Adds a new object endpoint."
+  },
+  "issue": {
+    "number": 11,
+    "plan_key": "11-reject",
+    "branch": "feat/11-reject",
+    "difficulty_tier": "T4",
+    "risk_tags": ["security_auth"],
+    "docs_anchors": ["docs/01-foundation/shared-contracts/http-api.md"],
+    "required_acs": ["AC-1", "AC-2"],
+    "repro_command": "python3 -m unittest tests.auth",
+    "write_paths": ["internal/agentauth/"]
+  },
+  "ci": {
+    "required_checks": [
+      { "name": "ci-1", "status": "success" }
+    ]
+  },
+  "diff": {
+    "diff_path": "tests/workflows/t4-security-audit/fixtures/pr.diff"
+  },
+  "remediation_round": 0
+}

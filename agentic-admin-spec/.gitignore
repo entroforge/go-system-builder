@@ -1,0 +1,7 @@
+# Python caches
+__pycache__/
+*.pyc
+
+# This directory is a resource catalog, never a ZCode runtime workspace.
+/.zcode/
+/.agents/

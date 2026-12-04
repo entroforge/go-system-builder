@@ -1,0 +1,8 @@
+{
+  "status": "claimed",
+  "issue_ref": "#101",
+  "plan_key": "CAT-01",
+  "claim_ref": "external-claim-001",
+  "claimed_by": "smoke-user",
+  "claimed_at": "2026-12-03T08:00:00Z"
+}

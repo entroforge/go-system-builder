@@ -2,7 +2,7 @@
 .claude/
 
 # Project-instance files (local to each target project; never commit back)
-AGENTS.md
+/AGENTS.md
 /docs/project-map.md
 /docs/requirements/REQ-[0-9]*.md
 
@@ -23,6 +23,8 @@ coverage.html
 /temp/
 *.tmp
 *.lock.process
+.artifacts/
+.issue-delivery/
 
 # IDE and editor files
 .idea/
@@ -49,3 +51,9 @@ Thumbs.db
 
 # Local framework maintenance archives (not reusable template assets)
 /.local/
+
+# ZCode session-local runtime state, plans, skills, and workflow drafts
+.zcode/
+
+# Local UI system Vue benchmark sandbox (never commit)
+/agentic-ui-system/sandbox/

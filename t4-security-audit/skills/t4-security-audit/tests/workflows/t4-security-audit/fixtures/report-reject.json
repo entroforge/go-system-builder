@@ -1,0 +1,51 @@
+{
+  "schema_version": "1.0",
+  "audit_key": "acme/repo#46@4123456789abcdef0123456789abcdef01234567",
+  "pr_number": 46,
+  "commit_sha": "4123456789abcdef0123456789abcdef01234567",
+  "difficulty_tier": "T4",
+  "risk_tags": ["security_auth"],
+  "remediation_round": 0,
+  "checks": [
+    {
+      "risk_tag": "security_auth",
+      "check_id": "auth.route_guard",
+      "status": "PASS",
+      "severity": "INFO",
+      "summary": "路由鉴权已挂载",
+      "evidence": [{ "path": "internal/agentauth/working.go", "line_start": 1 }],
+      "rationale": "统一中间件可见"
+    },
+    {
+      "risk_tag": "security_auth",
+      "check_id": "auth.object_authz",
+      "status": "REJECT",
+      "severity": "BLOCKER",
+      "summary": "对象接口缺少归属校验，存在 IDOR",
+      "evidence": [{ "path": "internal/agentauth/activation.go", "line_start": 1 }],
+      "rationale": "对象加载后直接返回，未校验 tenant/owner"
+    },
+    {
+      "risk_tag": "security_auth",
+      "check_id": "auth.secrets",
+      "status": "PASS",
+      "severity": "INFO",
+      "summary": "未发现硬编码秘密",
+      "evidence": [{ "path": "internal/agentauth/working.go", "line_start": 1 }],
+      "rationale": "diff 与配置未包含秘密值"
+    },
+    {
+      "risk_tag": "security_auth",
+      "check_id": "auth.denial_tests",
+      "status": "REJECT",
+      "severity": "HIGH",
+      "summary": "缺少 403 越权拒绝实证",
+      "evidence": [{ "path": "internal/agentauth/blocked_test.go", "line_start": 1 }],
+      "rationale": "现有测试未覆盖跨租户访问"
+    }
+  ],
+  "blockers": ["auth.object_authz 存在 IDOR BLOCKER"],
+  "conclusion": "REJECT",
+  "human_approval_required": true,
+  "automated_merge": false
+}

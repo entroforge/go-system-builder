@@ -1,43 +1,29 @@
 ---
 name: http-api-design
-description: Use when HTTP resources, methods, status codes, headers, pagination, or HTTP error semantics change
+description: Use when HTTP resources, methods, status codes, headers, pagination, idempotency, or HTTP error semantics change
 category: best-practice
-version: 0.3.0
+version: 2.0.0
 ---
 # HTTP API Design
-## Authority
-Quality guidance only. Locked interface meaning remains in the applicable contract; stage routing remains in `docs/control/agent-protocol.md`.
-## Applicability
-Apply to HTTP request and response behavior, resource design, headers, status codes, caching, pagination, or errors.
-## Required Inputs
-Read the API contract, consumers, authentication model, compatibility policy, and error taxonomy.
-## Quality Criteria
-Use explicit resource semantics, validated input, stable error behavior, correct status codes, and compatible evolution.
-## Outputs
-One contract-aligned HTTP design or a scoped API review conclusion.
-## N/A Criteria
-N/A when no HTTP boundary is changed.
-## Stop Conditions
-Resolve implementation and diagnostic choices within the authorized contract. Report ambiguous externally visible effects, compatibility or authorization meaning when resolving them requires changing the baseline or a decision outside existing authorization; do not silently invent those semantics.
-## Non-Goals
-Do not replace shared schema compatibility review owned by `api-contracts`.
 
-## Operating Procedure
-1. Define resource identity, operation intent, request/response representation, authorization rule, and side effect before choosing URI and method.
-2. Choose HTTP method/status/header semantics; explicitly state idempotency, pagination ordering, conditional/caching behavior, and async completion if clients observe them.
-3. Validate request boundary inputs and return the shared error envelope with a stable application code.
-4. Keep implementation/OpenAPI aligned with the authoritative contract and test successful, malformed, unauthorized, conflict, and retry behavior. A required locked-contract change follows the original design rework route.
+Locked endpoint paths, payloads, and error codes are owned by `docs_anchors` and `docs/01-foundation/shared-contracts/`. Do not silently invent breaking contract changes; escalate contract conflicts via DCR (`blocked::design`).
 
-## Evidence Checklist
-- Method/URI/status table plus request/response/error schemas.
-- Authorization and idempotency/retry statement for every mutating operation.
-- Compatibility impact and consumer test or contract-test evidence.
+## Core Rules
+1. **Explicit Resource & Method Semantics**: Match HTTP methods and status codes to RFC 9110 (`200`/`201`/`204` for success, `400`/`422` for validation/domain rejection, `401`/`403` for auth, `404` for missing/hidden resource, `409 Conflict` for optimistic-lock `version` or state conflicts). Never hide application errors inside `200 OK` unless explicitly mandated by `shared-contracts/`.
+2. **Shared Error Envelope**: Validate boundary inputs before invoking domain logic and return the project's uniform error envelope with a stable machine-readable application error code.
+3. **Idempotency & Concurrency**: Explicitly handle `Idempotency-Key` on retriable mutating endpoints and optimistic locking (`version` / `If-Match`) on concurrent state transitions.
+4. **Deterministic Pagination & Filtering**: Always pair pagination (`cursor` or `limit`/`offset`) with a stable deterministic sort order (e.g., `(created_at DESC, id DESC)`) and enforce upper page-size bounds.
+5. **Backward-Compatible Evolution (`breaking_api`)**: Additive optional fields are safe; removing fields, narrowing types, or changing semantics requires versioning/deprecation headers aligned with `shared-contracts/` and triggers T4 audit.
 
 ## Common Failure Modes
-- `POST` is used to hide an operation whose retry or resource semantics are undefined.
-- A 2xx response embeds an application failure without a documented reason.
-- Offset pagination lacks stable ordering or authorization is checked after resource lookup.
+- Returning `500` or generic `400` instead of contract-specified `409 Conflict` / `422 Unprocessable Entity`.
+- Offset pagination without a tie-breaker sort key causing duplicate or skipped rows across pages.
+- Checking resource existence before authorization, leaking whether another tenant's ID exists.
+- Mutating endpoints that are neither idempotent nor protected against concurrent double-submit.
+
+## Verification Checklist
+- Status codes, headers, and error codes match `docs_anchors` and `shared-contracts/`.
+- Real HTTP+DB tests cover happy path, malformed payload (`400`/`422`), unauthorized (`401`/`403`), and concurrent version conflict (`409`) with `-race`.
 
 ## Primary Sources
 - [RFC 9110 HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110)
-- [Project API design rule](../../docs/rules/api-design.md)

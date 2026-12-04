@@ -1,0 +1,25 @@
+{
+  "schema_version": "1.0",
+  "event_id": "evt-ci-flaky-001",
+  "trigger": "ci_failed",
+  "pr_number": 201,
+  "issue": {
+    "issue_number": 101,
+    "plan_key": "DEMO-01",
+    "branch": "feat/DEMO-01-pr-remediation",
+    "write_paths": ["src/demo/", "migrations/"],
+    "docs_anchors": ["docs/demo/SPEC.md#api-contract"],
+    "required_acs": ["AC-1", "AC-2"]
+  },
+  "repro_argv": ["python3", "-m", "unittest", "tests.api.demo"],
+  "ci": {
+    "status": "flaky",
+    "attempt": 2,
+    "max_attempts": 2,
+    "failed_tests": ["tests/api/demo/test_orders.py::test_create_order"],
+    "logs_path": ".artifacts/DEMO-01/ci-r1/ci.log",
+    "trace_paths": []
+  },
+  "cumulative_rounds": 0,
+  "same_failure_rounds": 1
+}

@@ -1,0 +1,104 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://go-system-builder.local/schemas/t4-audit-report.schema.json",
+  "title": "WF-E3 T4 Audit Report",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "audit_key",
+    "pr_number",
+    "commit_sha",
+    "difficulty_tier",
+    "risk_tags",
+    "remediation_round",
+    "checks",
+    "blockers",
+    "conclusion",
+    "human_approval_required",
+    "automated_merge"
+  ],
+  "properties": {
+    "schema_version": { "const": "1.0" },
+    "audit_key": {
+      "type": "string",
+      "pattern": "^[^#\\s]+#[1-9][0-9]*@[0-9a-f]{7,40}$"
+    },
+    "pr_number": { "type": "integer", "minimum": 1 },
+    "commit_sha": { "type": "string", "pattern": "^[0-9a-f]{7,40}$" },
+    "difficulty_tier": { "const": "T4" },
+    "risk_tags": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": ["security_auth", "payment_money", "data_migration", "breaking_api"]
+      }
+    },
+    "remediation_round": { "type": "integer", "minimum": 0, "maximum": 2 },
+    "checks": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/check" }
+    },
+    "blockers": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "conclusion": { "type": "string", "enum": ["PASS", "REJECT"] },
+    "human_approval_required": { "const": true },
+    "automated_merge": { "const": false }
+  },
+  "$defs": {
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "line_start"],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$)).+$"
+        },
+        "line_start": { "type": "integer", "minimum": 1 },
+        "line_end": { "type": "integer", "minimum": 1 },
+        "excerpt": { "type": "string", "maxLength": 2000 }
+      }
+    },
+    "check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "risk_tag",
+        "check_id",
+        "status",
+        "severity",
+        "summary",
+        "evidence",
+        "rationale"
+      ],
+      "properties": {
+        "risk_tag": {
+          "type": "string",
+          "enum": ["security_auth", "payment_money", "data_migration", "breaking_api"]
+        },
+        "check_id": {
+          "type": "string",
+          "pattern": "^[a-z]+\\.[a-z_]+$"
+        },
+        "status": { "type": "string", "enum": ["PASS", "REJECT"] },
+        "severity": {
+          "type": "string",
+          "enum": ["BLOCKER", "HIGH", "MEDIUM", "LOW", "INFO"]
+        },
+        "summary": { "type": "string", "minLength": 1 },
+        "evidence": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/evidence" }
+        },
+        "rationale": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}

@@ -1,41 +1,35 @@
-# L4 跨阶段机制
+# L4 横切协作机制与 ZCode 平台底座
 
-本层解释多个阶段共用的对象、来源、事务、执行衔接、事件与恢复边界。阅读从当前问题进入；正文既保留设计理由，也说明实际消费者和已知实现限制。各阶段在 L3 解释何时、为什么使用这些机制，不另起一套跨阶段协议。
+本层沉淀所有 [L3 动态工作流](../l3-workflows/README.md) 共同复用的**两类底层能力**：第一组是跨工作流共享的**通用协作与治理机制**（角色与 Skill 挂载、交叉审查、返工路由与 DCR、停顿恢复）；第二组是承载这些机制的 **ZCode 平台原生原语与基础设施**（资产看板、Run/Journal、Routing Kit、Persona、Escalation、Artifact、`world.run` 与 Worktree）。
 
-## 按依赖关系阅读
+L3 以具体 Workflow 为主心骨讲透业务编排，L4 不重复定义具体业务工作流目标，而是为所有 L3 Workflow 提供统一的机制标准与平台支撑。
 
-| 机制 | 负责的问题 | 与其他机制怎样配合 |
+## 1. 跨工作流通用协作机制
+
+| 机制 | 解决的核心问题 | 文档 |
 | --- | --- | --- |
-| [工作流边界与收敛](L4-workflow-convergence.md) | 辅助思考与质量下限、协议确定性、机制总成本、整改范围和停止扩展条件 | 先按 [S0～S11 阶段合同与接线](L4-workflow-convergence.md#334-s0s11-无散列阶段合同与接线)界定真实责任，再判断机制和验收；Hook 及其消费者不登记散列，不新增作者手续 |
-| [状态与迁移事务](L4-state-transition-core.md) | 权威事实、责任五态、单写者、输入契约、短事务和中断恢复 | 先区分领域事实、接收和阶段迁移，再理解其他机制的提交边界 |
-| [修订与命令协调](L4-revision-usage.md) | Runtime 提交序号、领域对象版本、来源修订、比较并交换与重放 | 保持原责任和历史，作者不手抄机器序号 |
-| [阶段答卷](L4-stage-form.md) | 真实输入、题目与私人答案、专业接收、待续及下一责任准备 | 复用原阶段消费者，Main 保存与 Worker 原生结束各有入口 |
-| [Agent 指引的分层与交付](L4-agent-guidance.md) | 入口、阶段合同、专业方法、具体责任、事件交付与恢复反馈的权威分工 | 先定义职责，再编排提示；同步变更来源及其投影，避免残留规则和重复负担 |
-| [手续收敛](L4-procedure-reduction.md) | 消除重复载体、机器字段、逐步许可和无消费者操作 | 保留专业事实与实际责任，解释反馈、观察和完成的区别 |
-| [子代理工程衔接](L4-agent-dispatch-governance.md) | 准确任务交付、原生创建与恢复、Start/Stop、返回和整体派发计划 | Claude Code 负责运行，Main 负责分工、依赖和工程接收 |
-| [工作区与集成](L4-worktree-governance.md) | 开发基线、隔离、真实交付、Main 集成、恢复与清理 | 本人交付、贡献已集成和阶段完成分别成立 |
-| [检查执行与旧执行恢复](L4-workspace-execution-profiles.md) | 检查位置、环境闭包、实际回执、有限复用及搬迁 | 新原生自检与 Main 检查分开，旧 execution 恢复不成为新启动前提 |
-| [运行控制与证据](L4-runtime-control-plane.md) | 证据索引、来源、效力、失效、控制周期、干净轮投影与诊断 | 原消费者按实际责任和内容接续；Hook 不计算或登记散列，也不替代真实执行或专业结论 |
-| [Hook 接线](L4-hook-platform-wiring.md) | 平台输入、实际路由、接收对象、输出、预算和故障呈现 | 解释原生早返回、Main 自然保存与控制辅助路径的区别 |
-| [Hook 接收与指引验收清单](L4-hook-acceptance-checklist.md) | 正常交接、中断恢复、存储兼容、增长成本及指引与机制缺口的验收方法 | 将现行合同转成可取证的检查项；区分组件、本地整链和真实平台证据，不增加作者手续 |
-| [Hook 事件选点](L4-hook-anchor-catalog.md) | 当前接入的事件、采用理由、未采用方向与接入成本 | 平台语义查官方入口，项目路由和限制查接线正文 |
-| [项目级设计基础](L4-project-design-foundation.md) | 跨需求设计证据、内核、语法、表面、推导、证明与反馈 | 约束当前需求的交互与视觉设计，不替代 S2 架构工作 |
-| [共享模型与契约治理](L4-shared-model-contract-governance.md) | 共同模型与协议、同源消费、准确冻结、有界阅读和真实实现依赖 | 结构、业务语义、任务依赖与独立验证各守原权威 |
+| **Agent Team 与 Skill 挂载** | 全域角色目录、`Role + Mounted Skills + Deterministic Gate` 三层守门、Assignment 契约与 ZCode 跨会话直连边界 | [L4-agent-team.md](L4-agent-team.md) |
+| **交叉审查与 T4 专项审计** | 设计层 `Author → Reviewer → Confirmer → Triage → Fresh Final Reviewer` 拓扑、Finding Schema 与执行层 T4 安全/迁移审计清单 | [L4-cross-review.md](L4-cross-review.md) |
+| **返工路由与 DCR 回流** | 设计层与执行层完整路由矩阵、2 轮熔断与有界循环常量、标准化 DCR 落盘与精准重入协议 | [L4-rework-routing.md](L4-rework-routing.md) |
+| **停顿、人工闸口与恢复** | 7 个人工闸口的运行时承载、Worktree/热环境/跨会话/幂等提单中断恢复、`hole()` 治理与缓存友好规范 | [L4-pause-resume.md](L4-pause-resume.md) |
 
-这也是维护机制时的推荐调查顺序。处理一个阶段无需先读完所有机制；先读相关 L3，再沿实际依赖展开。例如研究 S6，先明确任务与输入、原生交付和集成，再查检查器或 Hook；研究 S3，先理解共同语义与源闭包，再查接收与事务。
+## 2. ZCode 平台原语与基础设施
 
-## 共同边界
+| 机制 | 解决的核心问题 | 文档 |
+| --- | --- | --- |
+| **资产看板** | 设计层工作流收尾将产出目录登记为根目录 `ASSETS.md` 的一行，作为跨工作流唯一索引 | [L4-asset-board.md](L4-asset-board.md) |
+| **Workflow Completion** | 工作流完成边界、目录级审查就绪、变更传播与并发写隔离 | [L4-workflow-completion.md](L4-workflow-completion.md) |
+| **Workflow Runtime** | run 生命周期、journal 重放、副作用幂等、resume、amend、会话启动与审批边界 | [L4-workflow-runtime.md](L4-workflow-runtime.md) |
+| **Workflow Routing Kit** | 纯 TS 路由核心与 `.dwf.ts` 作者期构建内联工具（`build.py --check`） | [L4-workflow-routing-kit.md](L4-workflow-routing-kit.md) |
+| **Subagent 与 Persona 承载** | `.zcode/agents/*.md` 双重身份、frontmatter 剥离注入、Skill 挂载加载与跨会话边界 | [L4-subagent-personas.md](L4-subagent-personas.md) |
+| **Escalation** | 工作流内人工拍板（范围锁定、Class C 基线变更等）如何暂停与继续 | [L4-escalation-human-gate.md](L4-escalation-human-gate.md) |
+| **Artifact 与 Report** | 进度汇报、中间发现即时落盘、交付卡片与失败 salvaging | [L4-artifacts-reporting.md](L4-artifacts-reporting.md) |
+| **world.run 与 Worktree** | 零 Token 确定性门禁检查、隔离 Worktree 分支开发与串行合流 | [L4-world-run-worktree.md](L4-world-run-worktree.md) |
+| **Governance** | 观测、评测、安全边界、Class A/B/C 成本分级与横切关注点矩阵 | [L4-governance.md](L4-governance.md) |
 
-工作责任使用[五态模型](L4-state-transition-core.md#unified-work-state)，平台运行、专业结论、文档成熟度、集成检查点和资源状态各有用途，不能合成一套大状态机。
+## 3. 共同底座边界
 
-Claude Code 创建、运行、等待与恢复子代理。Main 交付准确责任并处理工程交接，`SubagentStart` 和 `SubagentStop` 接入原生边界。准备材料、工程 owner 或 Runtime 记录不证明平台进程已启动；普通 Worker 工具事件不激活责任；S7～S9 的自然事件监听本人原答卷并调用原消费者，其他阶段保留各自原接收边界。
-
-Main 的规划、影响、验收和真实决定使用各自原保存消费者。接收、迁移和下一材料准备不一定属于同一事务；观察到一个成功不能推断后续全完成。旧记录的恢复入口只服务其原合同，不重建新责任的读回、激活或 launcher 层。
-
-正式来源由[输入契约](L4-state-transition-core.md#input-contract)及各消费者定义。已提交规格、本人私人答卷、运行证据和 Runtime 快照分别核对，不能把某一种 Git 或磁盘规则推广为全部对象的通用门。
-
-## 怎样判断机制说明已经完整
-
-读者应能说明它解决什么真实失效、权威归谁、工作怎样进入、谁消费产物、怎样判断完成、失败在哪里继续，以及哪些保证尚未落地。链接、字段与测试只能支持这些判断，不能替代设计推导。
-
-维护遵循 [Blueprint 编写与调查范式](../README.md#blueprint-编写与调查范式禁止删除本节)。实现偏差在相关正文中说明影响；调查流水账、试验报告和版本迁移记录留在维护档案，不能堆进机制正文。
+- **状态与事实分离**：单次运行进度由 ZCode run/journal 管理；设计层长期事实由 `docs/` 与 `ASSETS.md` 表达，执行层黑盒测试由 `tests/` 与 `tests/FLOWS.md` 索引。
+- **规范 Skill 化 + 脚本兜底**：命名、目录、索引、防越界与提速规范沉淀为高密度 Skill 强制挂载至角色抽象，并由 `world.run` 零 Token 脚本硬拦截。
+- **副作用幂等与人工把关**：不可重复外部副作用（如远端提单）必须按 `plan_key` 先查后建并逐条回写；Class C 破坏性基线变更、测试安全红线与 T4 高危合并须经人工明确批准。
+- **所有循环有界且由脚本计数**：设计审查上限 2 轮、Builder↔Tester 直连上限 2 轮、Post-Investigator 修复上限 2 轮、PR CI 原地修复上限 3 轮，所有中间发现即时 `report()`。

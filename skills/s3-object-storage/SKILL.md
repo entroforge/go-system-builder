@@ -2,49 +2,29 @@
 name: s3-object-storage
 description: Use when S3-compatible object storage, SigV4 presigned URLs, object keys, uploads, downloads, or retention behavior change
 category: best-practice
-version: 0.4.0
+version: 1.0.0
 ---
 # S3 Object Storage
-## Authority
-Quality guidance only. Security, retention, and data contracts remain authoritative in the locked design and `docs/control/agent-protocol.md`.
-## Applicability
-Apply to S3-compatible storage clients, object key design, upload/download paths, **AWS Signature Version 4 (SigV4)** presigned operations, lifecycle rules, or storage events. RustFS-compatible deployments use SigV4 as the required signing baseline.
-## Required Inputs
-Read data classification, tenancy boundaries, object ownership, size limits, lifecycle policy, failure/retry behavior, and the provider endpoint, region, addressing style, and required signed headers.
-## Quality Criteria
-Use unguessable scoped object identities, enforce server-side authorization, require SigV4 (`AWS4-HMAC-SHA256`) presigning, bind signed request fields, validate content, and make lifecycle and cleanup explicit.
-## Outputs
-One storage-safe implementation or scoped object-storage review conclusion.
-## N/A Criteria
-N/A when no object-storage boundary or object lifecycle changes.
-## Stop Conditions
-Stop on public exposure by default, tenant-crossing key design, uncontrolled upload, undefined deletion semantics, an unspecified signing version, or any non-SigV4 presigned URL proposal.
-## Non-Goals
-Do not use object existence as proof of application-level authorization.
 
-## Operating Procedure
-1. Define logical object ownership, data classification, retention/deletion, size/media constraints, server-generated key layout, and the RustFS/S3 endpoint configuration.
-2. Configure the client/presigner explicitly for **SigV4**. Produce only query-signed requests whose `X-Amz-Algorithm` is `AWS4-HMAC-SHA256`; never fall back to SigV2.
-3. Authorize the logical resource before signing. Bind the exact HTTP method, bucket/key, expiry, host, and every `x-amz-*`, checksum, content-type, or encryption header that the client must send.
-4. Validate upload intent and completion, then persist application metadata only after the object is in the expected state. Define retries, orphan cleanup, and compensation.
-5. Execute the generated URL against the target RustFS-compatible endpoint and test cross-tenant access, method/key/header mutation, expiry, cleanup, and lifecycle policy.
+Technical reference for S3-compatible storage (including RustFS deployments). Data classification, tenancy boundaries, and retention policies remain authoritative in `docs_anchors` and `shared-contracts/`.
 
-## Evidence Checklist
-- Logical-id-to-key mapping, bucket/prefix access policy, encryption, lifecycle/retention decision, endpoint, region, and addressing style.
-- SigV4 proof: `X-Amz-Algorithm=AWS4-HMAC-SHA256`; credential scope (`date/region/s3/aws4_request`); signed-header list; method; key; and expiry.
-- A real RustFS/S3 compatibility test for success plus rejection when method, key, host, signed headers, query encoding, or expiry are altered.
-- Authorization, presign scope/expiry, upload validation/completion, tenant isolation, and orphan/delete handling.
+## Core Rules
+1. **Enforce AWS SigV4 Only**: Configure the client and presigner explicitly for **SigV4** (`X-Amz-Algorithm=AWS4-HMAC-SHA256`). Never fall back to SigV2.
+2. **Server-Generated Tenant-Scoped Keys**: Generate unguessable object keys server-side scoped by tenant/resource identity; never let client-supplied paths determine bucket keys.
+3. **Authorize Before Presigning & Bind Exact Headers**: Check server-side resource authorization before generating a presigned URL, and bind exact HTTP method, bucket/key, short expiry, host, and required `Content-Type` / checksum / `x-amz-*` headers.
+4. **Two-Phase Upload Commit & Orphan Cleanup**: Validate upload intent and confirm object existence/integrity before committing final metadata; define explicit retry, deletion, and orphan-cleanup paths.
 
 ## Common Failure Modes
-- Client-provided keys overwrite or read another tenant's object.
-- A database record is committed before upload completion with no cleanup path.
-- A presigned URL grants broader method, prefix, size, or lifetime than the intended operation.
-- Endpoint/region/addressing-style configuration differs between signing and request execution, causing `SignatureDoesNotMatch`.
-- A signed `Content-Type`, checksum, SSE, or `x-amz-*` header is omitted or changed by the browser/client after presigning.
-- SigV2 is silently selected by an old SDK or compatibility setting.
+- Client-provided keys allowing cross-tenant overwrite or read.
+- Committing a DB record before upload completion with no orphan-cleanup mechanism.
+- Mismatched endpoint, region, or path/virtual-host addressing style between presigning and browser execution causing `SignatureDoesNotMatch`.
+- Client omitting or altering a signed `Content-Type`, checksum, or `x-amz-*` header after presigning, or SDK silently falling back to SigV2.
+
+## Verification Checklist
+- Presigned URLs carry `X-Amz-Algorithm=AWS4-HMAC-SHA256`, bounded expiry, and exact method/key/header bindings.
+- Integration tests against the S3/RustFS endpoint verify happy-path upload/download plus rejection on cross-tenant access, mutated headers/keys, and expired URLs.
 
 ## Primary Sources
 - [Amazon S3 security best practices](https://docs.aws.amazon.com/AmazonS3/latest/userguide/security-best-practices.html)
-- [Amazon S3 presigned URLs](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-presigned-url.html)
 - [AWS SigV4 query-string authentication](https://docs.aws.amazon.com/AmazonS3/latest/developerguide/sigv4-query-string-auth.html)
 - [RustFS S3 compatibility](https://docs.rustfs.com/features/s3-compatibility/)

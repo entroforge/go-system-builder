@@ -1,0 +1,102 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentic-admin-spec.local/schemas/design-manifest.schema.json",
+  "title": "Handoff Design Manifest Contract (S1-S5 -> Implementation)",
+  "description": "对齐 go-system-builder L4 Handoff Manifest 的后台模块设计交接契约",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "workflow_version",
+    "module_id",
+    "change_class",
+    "program_manifest",
+    "spec_path",
+    "scope_status",
+    "covers",
+    "architecture_refs",
+    "contract_refs",
+    "task_index",
+    "tasks",
+    "review",
+    "risks",
+    "status",
+    "supersedes",
+    "change_request_id"
+  ],
+  "properties": {
+    "schema_version": { "type": "string", "minLength": 1 },
+    "workflow_version": { "type": "string", "minLength": 1 },
+    "module_id": { "type": "string", "minLength": 2 },
+    "change_class": { "type": "string", "enum": ["B", "C"] },
+    "program_manifest": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["path", "baseline_version"],
+          "properties": {
+            "path": { "type": "string", "minLength": 1 },
+            "baseline_version": { "type": "string", "minLength": 1 }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["status", "reason"],
+          "properties": {
+            "status": { "type": "string", "const": "no_program_baseline" },
+            "reason": { "type": "string", "minLength": 1 }
+          }
+        }
+      ]
+    },
+    "spec_path": { "type": "string", "minLength": 1 },
+    "scope_status": { "type": "string", "enum": ["locked"] },
+    "covers": {
+      "type": "array",
+      "minItems": 5,
+      "items": { "type": "string", "enum": ["S1", "S2", "S3", "S4", "S5"] },
+      "uniqueItems": true
+    },
+    "architecture_refs": { "type": "array", "items": { "type": "string" } },
+    "contract_refs": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+    "task_index": { "type": "string", "minLength": 1 },
+    "tasks": {
+      "type": "array",
+      "minItems": 1,
+      "description": "S4 无环 TASK DAG，包含写范围供多模块并发防冲突检查",
+      "items": {
+        "type": "object",
+        "required": ["id", "role", "depends_on", "write_paths", "check_profile"],
+        "properties": {
+          "id": { "type": "string", "minLength": 2 },
+          "role": { "type": "string", "minLength": 1 },
+          "depends_on": { "type": "array", "items": { "type": "string" } },
+          "write_paths": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+          "check_profile": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "review": {
+      "type": "object",
+      "required": [
+        "spec_consistency",
+        "task_executability",
+        "audit_16_points",
+        "reviewer_assignment",
+        "report_paths"
+      ],
+      "properties": {
+        "spec_consistency": { "type": "string", "enum": ["passed", "failed"] },
+        "task_executability": { "type": "string", "enum": ["passed", "failed"] },
+        "audit_16_points": { "type": "string", "enum": ["passed", "failed"] },
+        "reviewer_assignment": { "type": "string", "minLength": 1 },
+        "confirmer_assignment": { "type": ["string", "null"] },
+        "fresh_final_reviewer_assignment": { "type": ["string", "null"] },
+        "report_paths": { "type": "array", "minItems": 1, "items": { "type": "string" } }
+      }
+    },
+    "risks": { "type": "array", "items": { "type": "string" } },
+    "status": { "type": "string", "enum": ["draft", "ready_for_implementation", "superseded"] },
+    "supersedes": { "type": ["string", "null"] },
+    "change_request_id": { "type": ["string", "null"] }
+  }
+}

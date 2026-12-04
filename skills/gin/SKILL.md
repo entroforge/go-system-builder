@@ -2,41 +2,28 @@
 name: gin
 description: Use when Gin routes, handlers, middleware, request binding, recovery, or HTTP service behavior change
 category: best-practice
-version: 0.3.0
+version: 1.0.0
 ---
 # Gin
-## Authority
-Quality guidance only. Locked HTTP semantics remain in the API contract; stage routing remains in `docs/control/agent-protocol.md`.
-## Applicability
-Apply to Gin routers, handlers, middleware, request binding, validation, recovery, or response serialization.
-## Required Inputs
-Read API contracts, route topology, middleware order, auth policy, validation rules, and error model.
-## Quality Criteria
-Keep handlers thin, bind and validate explicitly, preserve cancellation, order middleware deliberately, and return contract-aligned errors.
-## Outputs
-One Gin-safe implementation or scoped handler and middleware review conclusion.
-## N/A Criteria
-N/A when no Gin HTTP serving path is affected.
-## Stop Conditions
-Resolve panic handling and middleware ordering within the specified service/auth contract. Report a required new domain rule or unavailable authoritative source to Main; keep ordinary implementation and reversible diagnostics within the TASK.
-## Non-Goals
-Do not use framework binding defaults as the sole security boundary.
 
-## Operating Procedure
-1. Map each route to contract operation, handler, middleware order, authentication/authorization point, and project error writer.
-2. Bind from the expected source and validate before application execution. On failure, write one contract-shaped error and stop the handler path.
-3. Translate request to an application command using `c.Request.Context()`; map typed results/errors to the HTTP contract without domain/persistence logic in the handler.
-4. Test binding failure, middleware order, cancellation, panic recovery, auth denial, and no-double-write response behavior.
+Technical reference for Gin HTTP services. Locked route semantics and error codes remain authoritative in `docs_anchors` and `shared-contracts/`.
 
-## Evidence Checklist
-- Route/middleware order and ownership map.
-- Binding/validation and error-envelope tests for each input source.
-- Context cancellation and recovery behavior for any downstream work.
+## Core Rules
+1. **Thin Handlers**: Map each route to explicit middleware order, request binding/validation, and an application service call. Keep domain logic, DB transactions, and policy decisions out of handlers.
+2. **Explicit Binding & Single Write**: Use `ShouldBind*` (never `Bind*`, which implicitly writes `400` and risks double writes). On binding/validation failure, write the shared error envelope once and `return` immediately.
+3. **Propagate Request Context**: Pass `c.Request.Context()` to all downstream services, DB queries, and outbound HTTP calls so client disconnects and timeouts cancel work cleanly.
+4. **Deliberate Middleware Order**: Register recovery, correlation/logging, authentication, and authorization in deterministic order before business handlers; never let panic recovery leak internal stack traces to clients.
 
 ## Common Failure Modes
-- `Bind` writes a response but the handler continues and writes again.
-- Middleware order exposes a handler before identity or correlation is established.
-- Handler embeds database transactions or policy decisions that bypass the application layer.
+- Using `c.BindJSON` and continuing execution after error, causing double-write responses.
+- Registering a route group before auth/tenant middleware is attached.
+- Passing `context.Background()` instead of `c.Request.Context()` into DB or RPC calls.
+- Embedding GORM transactions or business invariants directly in HTTP handlers.
+
+## Verification Checklist
+- Route/middleware order ensures auth and correlation run before business handlers.
+- Binding failures return the shared error envelope once without double writes.
+- Panic recovery and auth denial (`401`/`403`) are verified via HTTP black-box tests.
 
 ## Primary Sources
 - [Gin binding and validation](https://gin-gonic.com/en/docs/examples/binding-and-validation/)

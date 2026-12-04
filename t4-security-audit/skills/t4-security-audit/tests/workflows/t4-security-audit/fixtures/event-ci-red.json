@@ -1,0 +1,28 @@
+{
+  "repository": "acme/repo",
+  "pr": {
+    "number": 44,
+    "commit_sha": "2123456789abcdef0123456789abcdef01234567",
+    "base": "main",
+    "head": "feature/ci-red",
+    "title": "T4 slice with red CI",
+    "body": "CI-1 has not passed yet."
+  },
+  "issue": {
+    "number": 9,
+    "plan_key": "09-ci-red",
+    "difficulty_tier": "T4",
+    "risk_tags": ["security_auth"],
+    "docs_anchors": [],
+    "write_paths": ["internal/agentauth/"]
+  },
+  "ci": {
+    "required_checks": [
+      { "name": "ci-1", "status": "failure" }
+    ]
+  },
+  "diff": {
+    "diff_path": "tests/workflows/t4-security-audit/fixtures/pr.diff"
+  },
+  "remediation_round": 0
+}

@@ -1,0 +1,122 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentic-admin-spec.local/schemas/01C-ux.schema.json",
+  "title": "Stage 1c Fiori Floorplans, Container Routing & UI Stack Contract",
+  "description": "01C 与 02C 第四节产出的导航拓扑、操作聚类、容器路由与五态一冲突契约",
+  "type": "object",
+  "required": [
+    "moduleId",
+    "navigationTree",
+    "actionClusters",
+    "pages",
+    "conceptLedger"
+  ],
+  "properties": {
+    "moduleId": { "type": "string", "minLength": 2 },
+    "navigationTree": {
+      "type": "array",
+      "minItems": 1,
+      "description": "一级菜单仅允许绑定 01A 中 isFirstClass=true 的一等对象",
+      "items": {
+        "type": "object",
+        "required": ["menuLabel", "boundObject", "routePath"],
+        "properties": {
+          "menuLabel": { "type": "string", "minLength": 1 },
+          "boundObject": { "type": "string", "minLength": 1 },
+          "routePath": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "actionClusters": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["action", "targetObject", "frequency", "fieldCount", "isDestructive", "container"],
+        "properties": {
+          "action": { "type": "string", "minLength": 1 },
+          "targetObject": { "type": "string", "minLength": 1 },
+          "frequency": { "type": "string", "enum": ["HIGH", "LOW"] },
+          "fieldCount": { "type": "integer", "minimum": 0 },
+          "hasRichMediaOrSubtable": { "type": "boolean" },
+          "isDestructive": { "type": "boolean" },
+          "container": {
+            "type": "string",
+            "enum": ["INLINE_OR_POPOVER", "MODAL", "DRAWER", "FLAT_VIEW"]
+          }
+        }
+      }
+    },
+    "pages": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["pageId", "title", "floorplan", "boundObject", "uniqueFacts", "uiStates"],
+        "properties": {
+          "pageId": { "type": "string", "minLength": 1 },
+          "title": { "type": "string", "minLength": 1 },
+          "floorplan": {
+            "type": "string",
+            "enum": ["WORKLIST", "LIST_REPORT", "FLAT_CREATE_VIEW", "OBJECT_PAGE", "OVERVIEW_PAGE"]
+          },
+          "boundObject": { "type": "string", "minLength": 1 },
+          "usesMultiTabForm": { "type": "boolean", "const": false },
+          "usesCardForDenseTable": { "type": "boolean", "const": false },
+          "usesSingleSourceOfTruth": { "type": "boolean", "const": true },
+          "separatesAuditLayer": { "type": "boolean", "const": true },
+          "uniqueFacts": {
+            "type": "array",
+            "minItems": 1,
+            "description": "必填：单屏事实唯一落点声明，禁止同一事实在同屏重复呈现",
+            "items": {
+              "type": "object",
+              "required": ["fact", "primarySlot"],
+              "properties": {
+                "fact": { "type": "string", "minLength": 1 },
+                "primarySlot": { "type": "string", "minLength": 1 }
+              }
+            }
+          },
+          "uiStates": {
+            "type": "object",
+            "required": [
+              "ideal",
+              "emptyFirstUse",
+              "emptyNoMatch",
+              "loading",
+              "partialOverflow",
+              "error",
+              "conflict409"
+            ],
+            "properties": {
+              "ideal": { "type": "string", "minLength": 1 },
+              "emptyFirstUse": { "type": "string", "minLength": 1 },
+              "emptyNoMatch": { "type": "string", "minLength": 1 },
+              "loading": { "type": "string", "minLength": 1 },
+              "partialOverflow": { "type": "string", "minLength": 1 },
+              "error": { "type": "string", "minLength": 1 },
+              "conflict409": { "type": "string", "minLength": 1 }
+            }
+          },
+          "saltWireframePath": { "type": "string" }
+        }
+      }
+    },
+    "conceptLedger": {
+      "type": "array",
+      "description": "必填：必保概念挂账表（MND-01..N → 屏号 + 意群 + 展现形态 + 切屏判据；无必保概念时填 []）",
+      "items": {
+        "type": "object",
+        "required": ["conceptId", "pageId", "semanticGroup", "presentation"],
+        "properties": {
+          "conceptId": { "type": "string", "pattern": "^MND-[0-9]{2,}$" },
+          "pageId": { "type": "string", "minLength": 1 },
+          "semanticGroup": { "type": "string", "minLength": 1 },
+          "presentation": { "type": "string", "minLength": 1 },
+          "handoffRule": { "type": "string", "enum": ["SAME_PAGE", "HANDOFF_SCREEN"] }
+        }
+      }
+    }
+  }
+}
