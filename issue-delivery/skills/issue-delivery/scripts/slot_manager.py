@@ -2,8 +2,8 @@
 """WF-E1 临时隔离槽位（SLOT_ID）管理器（slot_manager.py）。
 
 职责：
-  1. ``allocate``：为单个 Issue 分配唯一空闲 ``SLOT_ID``，创建独立 Worktree
-     （分支 ``feat/<plan_key>-<slug>``），并派生端口与数据库名：
+  1. ``allocate``：为单个 Issue 分配唯一空闲 ``SLOT_ID``，创建独立 Worktree，
+     并派生端口与数据库名：
      ``API_PORT = 18000 + SLOT_ID``、``WEB_PORT = 15000 + SLOT_ID``、``DB = app_slot_<SLOT_ID>``。
   2. ``release``：停服 + 释放端口 + 归还数据库 + 回收 Worktree；
      **幂等**（重复释放不报错），**脏 Worktree 一律保留**（对齐
@@ -11,11 +11,8 @@
   3. ``status``：列出全部租约。
   4. ``sweep``：清理租约已过期（或 Worktree 已消失）的僵尸槽位。
 
-通用 command / mock adapter：
-  * ``service`` 与 ``database`` 两类副作用命令由配置指定，命令一律是 argv 数组，
-    以 ``shell=False`` 执行，禁止任何 shell 拼接；
-  * ``adapter=mock`` 时不执行任何外部进程，只登记意图（供 CI / 干跑使用）；
-  * ``adapter=command`` 时真实执行 argv 数组。
+零配置约定：无需任何 ``.issue-delivery.json`` 即可使用内置默认槽位区间（1–8）；
+可选 ``--config`` 仅作高级覆盖。
 
 用法：
     python3 scripts/slot_manager.py allocate --project-root <root> --plan-key <key> \
@@ -40,20 +37,6 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
-
-SCRIPT_DIR = Path(__file__).resolve().parent
-PACKAGE_ROOT = SCRIPT_DIR.parent
-SKILL_ROOT = PACKAGE_ROOT
-SKILLS_ROOT = PACKAGE_ROOT.parent
-RESOURCE_ROOT = None if SKILLS_ROOT.parent.name == ".agents" else PACKAGE_ROOT.parents[2]
-
-_JSON_SCHEMA_DIR = SKILL_ROOT / "tools"
-if not (_JSON_SCHEMA_DIR / "json_schema.py").is_file() and RESOURCE_ROOT is not None:
-    _JSON_SCHEMA_DIR = RESOURCE_ROOT / "tools"
-if str(_JSON_SCHEMA_DIR) not in sys.path:
-    sys.path.insert(0, str(_JSON_SCHEMA_DIR))
-
-import json_schema  # noqa: E402
 
 REGISTRY_RELATIVE = Path(".issue-delivery") / "slots.json"
 DEFAULT_CONFIG_FILENAME = ".issue-delivery.json"
@@ -477,8 +460,8 @@ def release(
     config: dict[str, Any],
     preserve_worktree: bool = False,
     artifacts_dir: Path | None = None,
-    receipt_status: str = "",
 ) -> dict[str, Any]:
+    del artifacts_dir  # 保留参数签名兼容调用方，不再落盘冗余 delivery-receipt.json
     result: dict[str, Any] = {
         "status": "failed",
         "script": "slot_manager",
@@ -587,60 +570,7 @@ def release(
         "worktree_status": worktree_status,
     }
     result["status"] = "released" if not result["errors"] else "failed"
-
-    _update_delivery_receipt(lease, result, artifacts_dir, receipt_status)
     return result
-
-
-def _update_delivery_receipt(
-    lease: dict[str, Any],
-    result: dict[str, Any],
-    artifacts_dir: Path | None,
-    receipt_status: str = "",
-) -> None:
-    """回填 cleanup；若指定终态且回执不存在，则创建最小 delivery receipt。"""
-    base = artifacts_dir
-    if base is None:
-        stored = str(lease.get("artifacts_dir") or "")
-        base = Path(stored) if stored else None
-    if base is None:
-        return
-    plan_key = str(lease.get("plan_key") or "")
-    plan_dir = base / plan_key
-    receipt_path = plan_dir / "delivery-receipt.json"
-    payload = _read_json(receipt_path)
-    if not isinstance(payload, dict):
-        if not receipt_status:
-            return
-        issue_payload = _read_json(plan_dir / "issue.json")
-        issue_info = issue_payload if isinstance(issue_payload, dict) else {}
-        claim = issue_info.get("claim_receipt") if isinstance(issue_info.get("claim_receipt"), dict) else {}
-        payload = {
-            "status": receipt_status,
-            "plan_key": plan_key,
-            "issue_ref": str(issue_info.get("issue_ref") or "unknown"),
-            "claim_ref": str(claim.get("claim_ref") or "unknown"),
-            "branch": str(lease.get("branch") or ""),
-            "slot_id": int(lease.get("slot_id") or 0),
-            "artifacts_dir": str(plan_dir),
-            "cleanup": dict(result.get("cleanup") or {}),
-        }
-    else:
-        payload["cleanup"] = dict(result.get("cleanup") or {})
-        if receipt_status:
-            payload["status"] = receipt_status
-        if result.get("slot_id") is not None:
-            payload["slot_id"] = result["slot_id"]
-    schema_path = SKILL_ROOT / "schemas" / "delivery-receipt.schema.json"
-    schema = _read_json(schema_path)
-    if isinstance(schema, dict):
-        schema_errors = json_schema.validate_instance(payload, schema)
-        if schema_errors:
-            result.setdefault("warnings", []).append(
-                "delivery receipt 未通过 Schema 校验：" + "; ".join(schema_errors)
-            )
-            return
-    _write_json_atomic(receipt_path, payload)
 
 
 # --------------------------------------------------------------------------- #
@@ -684,7 +614,6 @@ def sweep(project_root: Path, config: dict[str, Any]) -> dict[str, Any]:
         missing_worktree = bool(str(lease.get("worktree_path"))) and not worktree.exists()
         if not expired and not missing_worktree:
             continue
-        # release() 自行持久化注册表，这里不得回写过期快照。
         outcome = release(
             project_root=project_root,
             plan_key=plan_key,
@@ -733,7 +662,6 @@ def build_parser() -> argparse.ArgumentParser:
     rel.add_argument("--plan-key", required=True)
     rel.add_argument("--config", default="")
     rel.add_argument("--artifacts-dir", default="")
-    rel.add_argument("--receipt-status", default="", help="终态状态；指定时在 release 阶段创建或更新 delivery receipt")
     rel.add_argument("--preserve-worktree", action="store_true")
     rel.add_argument("--json", action="store_true")
 
@@ -773,7 +701,6 @@ def main(argv: list[str] | None = None) -> int:
             config=config,
             preserve_worktree=args.preserve_worktree,
             artifacts_dir=artifacts,
-            receipt_status=args.receipt_status,
         )
     elif args.command == "status":
         payload = status(project_root)

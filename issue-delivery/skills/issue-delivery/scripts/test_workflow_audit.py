@@ -42,7 +42,6 @@ args:
   projectRoot:
     type: string
 */
-const claimant = claimReceipt;
 const expected = expectedClaimant;
 const blackboxCap = MAX_BLACKBOX_ROUNDS;
 const postInvestigatorCap = MAX_POST_INVESTIGATOR_SAME_ROOT;
@@ -308,7 +307,7 @@ class WorkflowRuleAuditTests(unittest.TestCase):
                     encoding="utf-8",
                 )
                 joined = "\n".join(audit.check_r7_safety_invariants(skill_root))
-                self.assertIn("claim receipt", joined)
+                self.assertIn("原生 Issue 装载", joined)
                 self.assertIn("git push", joined)
                 self.assertIn("gh pr merge", joined)
 

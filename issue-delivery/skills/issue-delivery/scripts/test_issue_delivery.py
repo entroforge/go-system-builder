@@ -2,15 +2,14 @@
 """WF-E1 执行层脚本单元测试（test_issue_delivery.py）。
 
 覆盖：
-  * Schema 契约（5 类机读载荷 + canonical Evidence Pack）；
-  * load_issue：claim 拒真、新式 envelope、旧式回退（issues-plan.json → 5 区块 Markdown）；
-  * slot_manager：槽位冲突 / 幂等释放 / 脏 Worktree 保留 / sweep；
-  * run_checks：mock 适配器、Fail-Fast、无害本地真实进程适配器、禁 shell；
+  * Schema 契约（issue-envelope / repair-contract / test-diff-justification + canonical Evidence Pack）；
+  * load_issue：零 claim-receipt、原生 Issue open 状态与可选 assignee 校验、新式 envelope、旧式回退；
+  * slot_manager：零配置默认槽位 / 冲突 / 幂等释放 / 脏 Worktree 保留 / sweep；
+  * run_checks：零配置自动探测 Go/TS 命令、mock 适配器、Fail-Fast、无害本地真实进程适配器、禁 shell；
   * validate_write_scope：Builder / Tester 角色白名单与红线；
   * validate_migrations：时间戳前缀、撞车、Expand-and-Contract 配套；
-  * validate_artifacts：5 类载荷校验与 Evidence Pack fingerprint；
-  * publish_pr：smoke 禁远端写、幂等复用、1:1:1 冲突；
-  * 端到端 load → allocate → checks → validate → publish → release。
+  * publish_pr：smoke 禁远端写、不落盘冗余 delivery-receipt.json、幂等复用、1:1:1 冲突；
+  * 端到端零配置 load → allocate → checks → validate → publish → release。
 
 所有远端副作用均由 fake ``gh`` / ``glab`` 承接，不触达任何真实托管平台。
 """
@@ -41,7 +40,6 @@ import load_issue  # noqa: E402
 import publish_pr  # noqa: E402
 import run_checks  # noqa: E402
 import slot_manager  # noqa: E402
-import validate_artifacts  # noqa: E402
 import validate_migrations  # noqa: E402
 import validate_write_scope  # noqa: E402
 import json_schema  # noqa: E402
@@ -215,31 +213,24 @@ def envelope_block(envelope: dict[str, Any]) -> str:
     return "<!-- issue-envelope\n" + json.dumps(envelope, ensure_ascii=False, indent=2) + "\n-->\n"
 
 
-def github_issue_payload(body: str, number: int = 101) -> str:
+def github_issue_payload(
+    body: str,
+    number: int = 101,
+    state: str = "OPEN",
+    assignees: list[str] | None = None,
+) -> str:
+    names = ["wf-e1-builder"] if assignees is None else assignees
     return json.dumps(
         {
             "number": number,
             "title": "[catalog] 商品最小闭环",
             "body": body,
-            "state": "OPEN",
+            "state": state,
             "url": f"https://github.com/example/repo/issues/{number}",
             "labels": [{"name": "subsystem::catalog"}],
+            "assignees": [{"login": name} for name in names],
         }
     )
-
-
-def claim_receipt_payload(**overrides: Any) -> dict[str, Any]:
-    payload = {
-        "status": "claimed",
-        "issue_ref": "#101",
-        "plan_key": "CAT-01",
-        "claim_ref": "claim-CAT-01-0001",
-        "claimed_by": "wf-e1-builder",
-        "claimed_at": "2026-12-03T10:00:00Z",
-        "claim_token": "token-abc",
-    }
-    payload.update(overrides)
-    return payload
 
 
 class TempCaseMixin(unittest.TestCase):
@@ -256,14 +247,9 @@ class TestSchemas(TempCaseMixin):
     def _schema(self, name: str) -> dict[str, Any]:
         return json.loads((SCHEMA_DIR / name).read_text(encoding="utf-8"))
 
-    def test_claim_receipt_schema(self) -> None:
-        schema = self._schema("claim-receipt.schema.json")
-        self.assertEqual(json_schema.validate_instance(claim_receipt_payload(), schema), [])
-        bad = claim_receipt_payload(status="open")
-        self.assertTrue(json_schema.validate_instance(bad, schema))
-        missing = claim_receipt_payload()
-        missing.pop("claim_ref")
-        self.assertTrue(json_schema.validate_instance(missing, schema))
+    def test_obsolete_receipt_schemas_removed(self) -> None:
+        self.assertFalse((SCHEMA_DIR / "claim-receipt.schema.json").exists())
+        self.assertFalse((SCHEMA_DIR / "delivery-receipt.schema.json").exists())
 
     def test_issue_envelope_schema(self) -> None:
         schema = self._schema("issue-envelope.schema.json")
@@ -314,54 +300,10 @@ class TestSchemas(TempCaseMixin):
         broken["rows"][0]["reason_type"] = "because"
         self.assertTrue(json_schema.validate_instance(broken, schema))
 
-    def test_delivery_receipt_schema(self) -> None:
-        schema = self._schema("delivery-receipt.schema.json")
-        payload = {
-            "status": "pr_opened",
-            "plan_key": "CAT-01",
-            "issue_ref": "#101",
-            "claim_ref": "claim-CAT-01-0001",
-            "branch": "feat/CAT-01-minimal",
-            "slot_id": 1,
-            "artifacts_dir": "/tmp/.artifacts/CAT-01",
-            "pr_url": "https://github.com/example/repo/pull/12",
-            "cleanup": {
-                "runtime_released": True,
-                "ports_released": True,
-                "database_released": True,
-                "worktree_status": "removed",
-            },
-        }
-        self.assertEqual(json_schema.validate_instance(payload, schema), [])
-        broken = json.loads(json.dumps(payload))
-        broken["cleanup"]["worktree_status"] = "deleted"
-        self.assertTrue(json_schema.validate_instance(broken, schema))
-
-    def test_delivery_receipt_schema_accepts_wait_human(self) -> None:
-        schema = self._schema("delivery-receipt.schema.json")
-        payload = {
-            "status": "wait_human",
-            "plan_key": "CAT-01",
-            "issue_ref": "#101",
-            "claim_ref": "claim-CAT-01-0001",
-            "branch": "feat/cat-01-delivery",
-            "slot_id": 1,
-            "artifacts_dir": "/tmp/.artifacts/CAT-01",
-            "reason": "删测人工红线",
-            "cleanup": {
-                "runtime_released": True,
-                "ports_released": True,
-                "database_released": True,
-                "worktree_status": "preserved",
-            },
-        }
-        self.assertEqual(json_schema.validate_instance(payload, schema), [])
-
     def test_canonical_evidence_pack_schema_is_authoritative(self) -> None:
         self.assertTrue(EVIDENCE_SCHEMA_PATH.is_file())
         schema = json.loads(EVIDENCE_SCHEMA_PATH.read_text(encoding="utf-8"))
         self.assertEqual(schema["title"], "Black-Box Test Failure Evidence Pack")
-        self.assertEqual(validate_artifacts.KIND_SCHEMAS["evidence"], EVIDENCE_SCHEMA_PATH)
 
 
 # --------------------------------------------------------------------------- #
@@ -375,42 +317,49 @@ class TestLoadIssue(TempCaseMixin):
         self.bin_dir = self.tmp / "bin"
         self.calls = self.tmp / "calls.log"
         self.artifacts = self.tmp / ".artifacts"
-        self.claim_path = self.tmp / "claim.json"
 
-    def _run_load(self, body: str, claim: dict[str, Any], platform: str = "github") -> tuple[int, dict[str, Any], str]:
-        write_json(self.claim_path, claim)
+    def _run_load(
+        self,
+        body: str,
+        expected_claimant: str = "wf-e1-builder",
+        state: str = "OPEN",
+        assignees: list[str] | None = None,
+        platform: str = "github",
+    ) -> tuple[int, dict[str, Any], str]:
         config = {
             "responses": {
-                "issue view": {"stdout": github_issue_payload(body), "returncode": 0},
+                "issue view": {
+                    "stdout": github_issue_payload(body, state=state, assignees=assignees),
+                    "returncode": 0,
+                },
             }
         }
+        argv = [
+            "--project-root", str(self.root),
+            "--issue", "#101",
+            "--platform", platform,
+            "--artifacts-dir", str(self.artifacts),
+            "--json",
+        ]
+        if expected_claimant:
+            argv.extend(["--expected-claimant", expected_claimant])
         with fake_cli_env(self.bin_dir, config, self.calls):
-            code, text = run_cli(
-                load_issue.main,
-                [
-                    "--project-root", str(self.root),
-                    "--issue", "#101",
-                    "--platform", platform,
-                    "--claim-receipt", str(self.claim_path),
-                    "--expected-claimant", "wf-e1-builder",
-                    "--artifacts-dir", str(self.artifacts),
-                    "--json",
-                ],
-            )
+            code, text = run_cli(load_issue.main, argv)
         return code, parse_single_json(text), text
 
     def test_new_envelope_is_parsed_and_artifacts_written(self) -> None:
         body = "## 1. 任务目标\n\n" + envelope_block(VALID_ENVELOPE)
-        code, receipt, _ = self._run_load(body, claim_receipt_payload())
+        code, receipt, _ = self._run_load(body)
         self.assertEqual(code, 0)
         self.assertEqual(receipt["status"], "ok")
         self.assertEqual(receipt["plan_key"], "CAT-01")
-        self.assertEqual(receipt["claim_ref"], "claim-CAT-01-0001")
+        self.assertEqual(receipt["issue_title"], "[catalog] 商品最小闭环")
+        self.assertEqual(receipt["claim_ref"], "issue:#101@wf-e1-builder")
         self.assertEqual(receipt["required_acs"], "AC-1,AC-2")
         self.assertTrue(receipt["issue_envelope"].endswith("CAT-01/issue-envelope.json"))
         self.assertTrue(receipt["artifacts_dir"].endswith("CAT-01"))
         self.assertTrue(Path(receipt["issue_envelope"]).is_file())
-        self.assertTrue(Path(receipt["issue_artifact"]).is_file())
+        self.assertFalse((Path(receipt["artifacts_dir"]) / "issue.json").exists())
         envelope = json.loads(Path(receipt["issue_envelope"]).read_text(encoding="utf-8"))
         self.assertEqual(envelope["plan_key"], "CAT-01")
         self.assertEqual(receipt["envelope_source"]["docs_anchors"], "issue_envelope")
@@ -433,7 +382,7 @@ class TestLoadIssue(TempCaseMixin):
             ],
         }
         write_json(self.root / "docs" / "03-delivery-plan" / "issues-plan.json", plan)
-        code, receipt, _ = self._run_load(envelope_block(slim), claim_receipt_payload())
+        code, receipt, _ = self._run_load(envelope_block(slim))
         self.assertEqual(code, 0)
         self.assertEqual(receipt["envelope_source"]["docs_anchors"], "issues_plan")
         self.assertEqual(receipt["envelope_source"]["acceptance_criteria"], "issues_plan")
@@ -445,7 +394,7 @@ class TestLoadIssue(TempCaseMixin):
     def test_fallback_to_legacy_markdown_sections(self) -> None:
         slim = {key: value for key, value in VALID_ENVELOPE.items() if key not in ("docs_anchors", "acceptance_criteria")}
         body = LEGACY_MARKDOWN_BODY + "\n" + envelope_block(slim)
-        code, receipt, _ = self._run_load(body, claim_receipt_payload())
+        code, receipt, _ = self._run_load(body)
         self.assertEqual(code, 0)
         self.assertEqual(receipt["envelope_source"]["docs_anchors"], "markdown_sections")
         self.assertEqual(receipt["envelope_source"]["acceptance_criteria"], "markdown_sections")
@@ -458,9 +407,10 @@ class TestLoadIssue(TempCaseMixin):
         )
 
     def test_legacy_markdown_without_envelope_is_synthesized(self) -> None:
-        code, receipt, _ = self._run_load(LEGACY_MARKDOWN_BODY, claim_receipt_payload())
+        code, receipt, _ = self._run_load(LEGACY_MARKDOWN_BODY)
         self.assertEqual(code, 0)
         self.assertEqual(receipt["envelope_source"]["envelope"], "markdown_sections")
+        self.assertEqual(receipt["plan_key"], "ISSUE-101")
         envelope = json.loads(Path(receipt["issue_envelope"]).read_text(encoding="utf-8"))
         self.assertEqual(envelope["write_paths"], ["internal/catalog/core/", "internal/catalog/command/"])
         self.assertEqual(receipt["required_acs"], "AC-1,AC-2")
@@ -468,37 +418,36 @@ class TestLoadIssue(TempCaseMixin):
     def test_missing_docs_anchor_blocks_loading(self) -> None:
         broken = dict(VALID_ENVELOPE)
         broken["docs_anchors"] = ["docs/02-subsystems/catalog/SPEC.md#missing-anchor"]
-        code, receipt, _ = self._run_load(envelope_block(broken), claim_receipt_payload())
+        code, receipt, _ = self._run_load(envelope_block(broken))
         self.assertEqual(code, 1)
         self.assertEqual(receipt["status"], "blocked")
         self.assertIn("标题锚点不存在", "\n".join(receipt["errors"]))
 
-    def test_claim_rejection_blocks_loading(self) -> None:
+    def test_closed_or_mismatched_assignee_blocks_loading(self) -> None:
         body = "## 1. 任务目标\n\n" + envelope_block(VALID_ENVELOPE)
         cases = {
-            "status": claim_receipt_payload(status="open"),
-            "issue_ref": claim_receipt_payload(issue_ref="#999"),
-            "claimant": claim_receipt_payload(claimed_by="someone-else"),
-            "plan_key": claim_receipt_payload(plan_key="CAT-99"),
+            "closed": {"state": "CLOSED", "assignees": ["wf-e1-builder"]},
+            "wrong_assignee": {"state": "OPEN", "assignees": ["someone-else"]},
+            "unassigned": {"state": "OPEN", "assignees": []},
         }
-        for label, claim in cases.items():
+        for label, kwargs in cases.items():
             with self.subTest(label):
-                code, receipt, _ = self._run_load(body, claim)
+                code, receipt, _ = self._run_load(body, **kwargs)
                 self.assertEqual(code, 1)
                 self.assertEqual(receipt["status"], "blocked")
                 self.assertTrue(receipt["errors"])
                 self.assertFalse((self.artifacts / "CAT-01" / "issue-envelope.json").exists())
 
-    def test_envelope_plan_key_must_match_claim(self) -> None:
-        other = dict(VALID_ENVELOPE)
-        other["plan_key"] = "CAT-77"
-        code, receipt, _ = self._run_load(envelope_block(other), claim_receipt_payload())
-        self.assertEqual(code, 1)
-        self.assertEqual(receipt["status"], "blocked")
+    def test_open_issue_without_expected_claimant_succeeds(self) -> None:
+        body = "## 1. 任务目标\n\n" + envelope_block(VALID_ENVELOPE)
+        code, receipt, _ = self._run_load(body, expected_claimant="", assignees=[])
+        self.assertEqual(code, 0)
+        self.assertEqual(receipt["status"], "ok")
+        self.assertEqual(receipt["claim_ref"], "issue:#101@open")
 
     def test_only_read_only_remote_commands_are_used(self) -> None:
         body = "## 1. 任务目标\n\n" + envelope_block(VALID_ENVELOPE)
-        self._run_load(body, claim_receipt_payload())
+        self._run_load(body)
         calls = read_calls(self.calls)
         self.assertTrue(calls)
         for call in calls:
@@ -513,15 +462,12 @@ class TestLoadIssue(TempCaseMixin):
             self.tmp / "local-issue.json",
             {"issue_ref": "#101", "body": envelope_block(VALID_ENVELOPE), "title": "[catalog] 商品最小闭环"},
         )
-        write_json(self.claim_path, claim_receipt_payload())
         code, text = run_cli(
             load_issue.main,
             [
                 "--project-root", str(self.root),
                 "--issue", str(issue_file),
                 "--platform", "mock",
-                "--claim-receipt", str(self.claim_path),
-                "--expected-claimant", "wf-e1-builder",
                 "--artifacts-dir", str(self.artifacts),
                 "--json",
             ],
@@ -540,7 +486,6 @@ class TestLoadIssue(TempCaseMixin):
             {
                 "plan_key": "CAT-01",
                 "issue_ref": "#101",
-                "claim_ref": "claim-CAT-01-0001",
                 "docs_anchors": ["docs/02-subsystems/catalog/SPEC.md#ddl"],
                 "acceptance_criteria": [
                     {"id": "AC-9", "description": "直接载荷", "verify_type": "unit", "command": "go test ./..."}
@@ -552,15 +497,12 @@ class TestLoadIssue(TempCaseMixin):
                 "human_gates": [],
             },
         )
-        write_json(self.claim_path, claim_receipt_payload())
         code, text = run_cli(
             load_issue.main,
             [
                 "--project-root", str(self.root),
                 "--issue", str(issue_file),
                 "--platform", "mock",
-                "--claim-receipt", str(self.claim_path),
-                "--expected-claimant", "wf-e1-builder",
                 "--artifacts-dir", str(self.artifacts),
                 "--json",
             ],
@@ -573,28 +515,23 @@ class TestLoadIssue(TempCaseMixin):
         self.assertEqual(direct["plan_key"], envelope["plan_key"])
 
     def test_mock_platform_accepts_explicit_envelope_with_markdown_body(self) -> None:
-        # mock 平台下 --issue 是本地文件路径，回执必须回写平台侧 Issue 引用。
         issue_file = write_json(
             self.tmp / "local-issue-envelope.json",
             {
                 "number": 101,
                 "issue_ref": "#101",
                 "plan_key": "CAT-01",
-                "claim_ref": "external-claim-001",
                 "title": "商品上架库存校验",
                 "body": LEGACY_MARKDOWN_BODY,
                 "envelope": VALID_ENVELOPE,
             },
         )
-        write_json(self.claim_path, claim_receipt_payload(claim_ref="external-claim-001"))
         code, text = run_cli(
             load_issue.main,
             [
                 "--project-root", str(self.root),
                 "--issue", str(issue_file),
                 "--platform", "mock",
-                "--claim-receipt", str(self.claim_path),
-                "--expected-claimant", "wf-e1-builder",
                 "--artifacts-dir", str(self.artifacts),
                 "--json",
             ],
@@ -606,8 +543,6 @@ class TestLoadIssue(TempCaseMixin):
         self.assertEqual(envelope["write_paths"], ["internal/catalog/core/"])
 
     def test_gitlab_issue_fetch(self) -> None:
-        claim = claim_receipt_payload()
-        write_json(self.claim_path, claim)
         config = {
             "responses": {
                 "issue view": {
@@ -618,6 +553,7 @@ class TestLoadIssue(TempCaseMixin):
                             "description": envelope_block(VALID_ENVELOPE),
                             "state": "opened",
                             "web_url": "https://gitlab.com/example/repo/-/issues/101",
+                            "assignees": [{"username": "wf-e1-builder"}],
                         }
                     ),
                     "returncode": 0,
@@ -631,7 +567,6 @@ class TestLoadIssue(TempCaseMixin):
                     "--project-root", str(self.root),
                     "--issue", "101",
                     "--platform", "gitlab",
-                    "--claim-receipt", str(self.claim_path),
                     "--expected-claimant", "wf-e1-builder",
                     "--artifacts-dir", str(self.artifacts),
                     "--json",
@@ -781,27 +716,35 @@ class TestSlotManager(TempCaseMixin):
         registry_after = json.loads(registry_path.read_text(encoding="utf-8"))
         self.assertNotIn("CAT-01", registry_after["slots"])
 
-    def test_invalid_receipt_is_not_written(self) -> None:
-        lease = {
-            "plan_key": "cat-01",
-            "branch": "feat/cat-01-delivery",
-            "slot_id": 1,
-            "worktree_path": str(self.tmp / "missing-worktree"),
-        }
-        result = {
-            "slot_id": 1,
-            "cleanup": {
-                "runtime_released": True,
-                "ports_released": True,
-                "database_released": True,
-                "worktree_status": "not_created",
-            },
-            "warnings": [],
-        }
-        slot_manager._update_delivery_receipt(lease, result, self.tmp / ".artifacts", "wait_human")
-        receipt = self.tmp / ".artifacts" / "cat-01" / "delivery-receipt.json"
-        self.assertFalse(receipt.exists())
-        self.assertTrue(any("Schema 校验" in warning for warning in result["warnings"]))
+    def test_zero_config_allocate_and_release(self) -> None:
+        code, text = run_cli(
+            slot_manager.main,
+            [
+                "allocate",
+                "--project-root", str(self.root),
+                "--plan-key", "CAT-01",
+                "--branch", "feat/CAT-01-zero-cfg",
+                "--base-ref", "main",
+                "--json",
+            ],
+        )
+        allocated = parse_single_json(text)
+        self.assertEqual(code, 0, text)
+        self.assertEqual(allocated["slot_id"], 1)
+        self.assertEqual(allocated["api_port"], 18001)
+        code, text = run_cli(
+            slot_manager.main,
+            [
+                "release",
+                "--project-root", str(self.root),
+                "--plan-key", "CAT-01",
+                "--json",
+            ],
+        )
+        released = parse_single_json(text)
+        self.assertEqual(code, 0, text)
+        self.assertEqual(released["status"], "released")
+        self.assertFalse((self.tmp / ".artifacts" / "CAT-01" / "delivery-receipt.json").exists())
 
     def test_status_lists_leases(self) -> None:
         self._allocate()
@@ -931,7 +874,12 @@ class TestRunChecks(TempCaseMixin):
         self.assertEqual(len(payload["commands"]), 1)
         self.assertEqual(payload["commands"][0]["argv"][0], "python3")
 
-    def test_missing_config_is_reported(self) -> None:
+    def test_zero_config_auto_detects_go_and_ts_without_config_file(self) -> None:
+        (self.root / "server").mkdir(parents=True, exist_ok=True)
+        (self.root / "server" / "go.mod").write_text("module example.com/app\n", encoding="utf-8")
+        (self.root / "web").mkdir(parents=True, exist_ok=True)
+        (self.root / "web" / "tsconfig.json").write_text("{}\n", encoding="utf-8")
+        (self.root / "web" / "package.json").write_text("{}\n", encoding="utf-8")
         code, text = run_cli(
             run_checks.main,
             [
@@ -939,12 +887,17 @@ class TestRunChecks(TempCaseMixin):
                 "--issue-envelope", str(self.envelope_path),
                 "--mode", "static",
                 "--plan-key", "CAT-01",
+                "--adapter", "mock",
                 "--json",
             ],
         )
         payload = parse_single_json(text)
-        self.assertEqual(code, 1)
-        self.assertTrue(payload["errors"])
+        self.assertEqual(code, 0, text)
+        self.assertEqual(payload["status"], "ok")
+        argvs = [item["argv"] for item in payload["commands"]]
+        self.assertIn(["go", "-C", "server", "build", "./..."], argvs)
+        self.assertIn(["go", "-C", "server", "vet", "./..."], argvs)
+        self.assertIn(["npx", "tsc", "-p", "web/tsconfig.json", "--noEmit"], argvs)
 
     def test_slot_id_is_forwarded_to_ports_and_database(self) -> None:
         code, payload = self._run(
@@ -1130,191 +1083,6 @@ class TestValidateMigrations(TempCaseMixin):
         self.assertEqual(payload["status"], "ok")
 
 
-# --------------------------------------------------------------------------- #
-# 7. validate_artifacts
-# --------------------------------------------------------------------------- #
-class TestValidateArtifacts(TempCaseMixin):
-    def setUp(self) -> None:
-        super().setUp()
-        self.root = self.tmp / "worktree"
-        self.root.mkdir(parents=True, exist_ok=True)
-        self.trace = self.root / "trace.zip"
-        self.trace.write_bytes(b"PK\x03\x04fake")
-        self.screenshot = self.root / "failure.png"
-        self.screenshot.write_bytes(b"\x89PNG fake")
-
-    def _run(self, kind: str, path: Path, plan_key: str = "CAT-01") -> tuple[int, dict[str, Any]]:
-        code, text = run_cli(
-            validate_artifacts.main,
-            [
-                "--project-root", str(self.root),
-                "--kind", kind,
-                "--path", str(path),
-                "--plan-key", plan_key,
-                "--json",
-            ],
-        )
-        return code, parse_single_json(text)
-
-    def test_valid_claim_receipt(self) -> None:
-        path = write_json(self.tmp / "claim.json", claim_receipt_payload())
-        code, payload = self._run("claim", path)
-        self.assertEqual(code, 0)
-        self.assertEqual(payload["status"], "valid")
-
-    def test_invalid_claim_receipt(self) -> None:
-        path = write_json(self.tmp / "claim.json", claim_receipt_payload(status="open"))
-        code, payload = self._run("claim", path)
-        self.assertEqual(code, 1)
-        self.assertEqual(payload["status"], "invalid")
-
-    def _evidence_payload(self) -> dict[str, Any]:
-        return {
-            "plan_key": "CAT-01",
-            "round": 1,
-            "ac_id": "AC-1",
-            "test_file": "tests/e2e/catalog/product-publish.spec.ts",
-            "test_name": "rejects publishing product when stock is zero",
-            "repro_command": "npx playwright test --grep @ac:CAT-01:AC-1",
-            "expected": "HTTP 422 with code STOCK_ZERO",
-            "actual": "HTTP 200 and status changed to PUBLISHED",
-            "artifacts": {
-                "playwright_trace": str(self.trace),
-                "screenshot": str(self.screenshot),
-                "console_errors": ["boom"],
-                "failed_http": [{"method": "POST", "url": "/api/v1/products/42/publish", "status": 200}],
-                "server_log_window": "server-142010-142025.log",
-            },
-        }
-
-    def test_valid_evidence_pack_with_fingerprint(self) -> None:
-        path = write_json(self.tmp / "evidence-pack.json", self._evidence_payload())
-        code, payload = self._run("evidence", path)
-        self.assertEqual(code, 0)
-        self.assertEqual(payload["status"], "valid")
-        self.assertTrue(payload["fingerprint"])
-        self.assertEqual(len(payload["fingerprint"]), 64)
-
-    def test_fingerprint_is_stable_and_whitespace_normalized(self) -> None:
-        base = self._evidence_payload()
-        first = write_json(self.tmp / "e1.json", base)
-        second_payload = json.loads(json.dumps(base))
-        second_payload["expected"] = "HTTP 422   with code\n  STOCK_ZERO"
-        second = write_json(self.tmp / "e2.json", second_payload)
-        _, first_payload = self._run("evidence", first)
-        _, second_payload_out = self._run("evidence", second)
-        self.assertEqual(first_payload["fingerprint"], second_payload_out["fingerprint"])
-
-        changed = json.loads(json.dumps(base))
-        changed["actual"] = "HTTP 500"
-        third = write_json(self.tmp / "e3.json", changed)
-        _, third_payload = self._run("evidence", third)
-        self.assertNotEqual(first_payload["fingerprint"], third_payload["fingerprint"])
-
-    def test_evidence_pack_missing_artifact_file_is_a_red_line(self) -> None:
-        payload = self._evidence_payload()
-        payload["artifacts"]["screenshot"] = str(self.root / "missing.png")
-        path = write_json(self.tmp / "evidence-pack.json", payload)
-        code, result = self._run("evidence", path)
-        self.assertEqual(code, 2)
-        self.assertEqual(result["status"], "invalid")
-
-    def test_valid_repair_contract(self) -> None:
-        payload = {
-            "plan_key": "CAT-01",
-            "investigation_round": 1,
-            "verdict": "implementation_defect",
-            "root_cause": "PublishCommandHandler skips stock validation.",
-            "docs_anchor_refs": ["docs/02-subsystems/catalog/SPEC.md#state-commands"],
-            "evidence_refs": ["internal/catalog/command/publish.go:74-92"],
-            "minimal_fix_scope": {
-                "allowed_files": ["internal/catalog/command/publish.go"],
-                "required_behavior": "Enforce stock > 0 before transition.",
-                "do_not_touch": ["tests/"],
-            },
-            "reverify_command": "go test ./internal/catalog/command/...",
-        }
-        path = write_json(self.tmp / "repair.json", payload)
-        code, result = self._run("repair", path)
-        self.assertEqual(code, 0)
-        self.assertEqual(result["status"], "valid")
-
-    def test_invalid_repair_contract_round(self) -> None:
-        payload = {
-            "plan_key": "CAT-01",
-            "investigation_round": 3,
-            "verdict": "implementation_defect",
-            "root_cause": "x",
-            "docs_anchor_refs": [],
-            "evidence_refs": [],
-            "minimal_fix_scope": {"allowed_files": [], "required_behavior": "y", "do_not_touch": []},
-            "reverify_command": "go test ./...",
-        }
-        path = write_json(self.tmp / "repair.json", payload)
-        code, result = self._run("repair", path)
-        self.assertEqual(code, 1)
-
-    def test_valid_test_diff_justification(self) -> None:
-        payload = {
-            "rows": [
-                {
-                    "test_file": "tests/e2e/catalog/product-publish.spec.ts",
-                    "modified_test": "publishes draft product",
-                    "docs_anchor": "docs/02-subsystems/catalog/SPEC.md#state-commands",
-                    "reason_type": "spec_change",
-                    "justification": "规格更新为库存=0 禁止上架",
-                }
-            ]
-        }
-        path = write_json(self.tmp / "justification.json", payload)
-        code, result = self._run("justification", path)
-        self.assertEqual(code, 0)
-        self.assertEqual(result["status"], "valid")
-
-    def test_justification_outside_tests_is_rejected(self) -> None:
-        payload = {
-            "rows": [
-                {
-                    "test_file": "internal/catalog/core/entity.go",
-                    "modified_test": "x",
-                    "docs_anchor": "docs/x.md#a",
-                    "reason_type": "spec_change",
-                    "justification": "y",
-                }
-            ]
-        }
-        path = write_json(self.tmp / "justification.json", payload)
-        code, result = self._run("justification", path)
-        self.assertEqual(code, 1)
-
-    def test_valid_delivery_receipt(self) -> None:
-        payload = {
-            "status": "pr_opened",
-            "plan_key": "CAT-01",
-            "issue_ref": "#101",
-            "claim_ref": "claim-CAT-01-0001",
-            "branch": "feat/CAT-01-minimal",
-            "slot_id": 1,
-            "artifacts_dir": str(self.tmp / ".artifacts" / "CAT-01"),
-            "pr_url": "https://github.com/example/repo/pull/12",
-            "cleanup": {
-                "runtime_released": True,
-                "ports_released": True,
-                "database_released": True,
-                "worktree_status": "removed",
-            },
-        }
-        path = write_json(self.tmp / "delivery-receipt.json", payload)
-        code, result = self._run("receipt", path)
-        self.assertEqual(code, 0)
-        self.assertEqual(result["status"], "valid")
-
-    def test_plan_key_mismatch_is_rejected(self) -> None:
-        path = write_json(self.tmp / "claim.json", claim_receipt_payload())
-        code, result = self._run("claim", path, plan_key="CAT-99")
-        self.assertEqual(code, 1)
-        self.assertTrue(result["errors"])
-
 
 # --------------------------------------------------------------------------- #
 # 8. publish_pr
@@ -1353,13 +1121,12 @@ class TestPublishPr(TempCaseMixin):
         self.assertEqual(payload["pr_url"], "https://smoke.invalid/pr/CAT-01")
         self.assertEqual(read_calls(self.calls), [])
 
-    def test_smoke_mode_writes_delivery_receipt(self) -> None:
-        self._publish({}, ["--smoke"])
-        receipt_path = self.artifacts / "CAT-01" / "delivery-receipt.json"
-        self.assertTrue(receipt_path.is_file())
-        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
-        self.assertEqual(receipt["status"], "pr_opened")
-        self.assertEqual(receipt["plan_key"], "CAT-01")
+    def test_smoke_mode_does_not_write_delivery_receipt(self) -> None:
+        code, payload = self._publish({}, ["--smoke"])
+        self.assertEqual(code, 0)
+        self.assertEqual(payload["status"], "pr_opened")
+        self.assertEqual(payload["plan_key"], "CAT-01")
+        self.assertFalse((self.artifacts / "CAT-01" / "delivery-receipt.json").exists())
 
     def test_markdown_justification_is_loaded(self) -> None:
         plan_dir = self.artifacts / "CAT-01"
@@ -1557,20 +1324,8 @@ class TestEndToEnd(TempCaseMixin):
         self.artifacts = self.tmp / ".artifacts"
         self.bin_dir = self.tmp / "bin"
         self.calls = self.tmp / "calls.log"
-        self.claim_path = write_json(self.tmp / "claim.json", claim_receipt_payload())
 
-    def test_wait_human_release_creates_receipt(self) -> None:
-        config_path = write_json(
-            self.root / ".issue-delivery.json",
-            {
-                "adapter": "mock",
-                "commands": {"static": []},
-                "slot": {"min_id": 1, "max_id": 2, "worktree_root": ".worktrees"},
-                "worktree": {"adapter": "command"},
-                "service": {"adapter": "mock"},
-                "database": {"adapter": "mock"},
-            },
-        )
+    def test_wait_human_release_preserves_worktree_without_receipt(self) -> None:
         code, text = run_cli(
             slot_manager.main,
             [
@@ -1579,20 +1334,12 @@ class TestEndToEnd(TempCaseMixin):
                 "--plan-key", "CAT-01",
                 "--branch", "feat/cat-01-delivery",
                 "--base-ref", "main",
-                "--config", str(config_path),
                 "--artifacts-dir", str(self.artifacts),
                 "--json",
             ],
         )
         allocated = parse_single_json(text)
         self.assertEqual(code, 0, text)
-        write_json(
-            self.artifacts / "CAT-01" / "issue.json",
-            {
-                "issue_ref": "#101",
-                "claim_receipt": {"claim_ref": "claim-CAT-01-0001"},
-            },
-        )
 
         code, text = run_cli(
             slot_manager.main,
@@ -1600,23 +1347,19 @@ class TestEndToEnd(TempCaseMixin):
                 "release",
                 "--project-root", str(self.root),
                 "--plan-key", "CAT-01",
-                "--config", str(config_path),
                 "--artifacts-dir", str(self.artifacts),
-                "--receipt-status", "wait_human",
                 "--preserve-worktree",
                 "--json",
             ],
         )
+        released = parse_single_json(text)
         self.assertEqual(code, 0, text)
-        receipt = json.loads((self.artifacts / "CAT-01" / "delivery-receipt.json").read_text(encoding="utf-8"))
-        receipt_schema = json.loads((SCHEMA_DIR / "delivery-receipt.schema.json").read_text(encoding="utf-8"))
-        self.assertEqual(json_schema.validate_instance(receipt, receipt_schema), [])
-        self.assertEqual(receipt["status"], "wait_human")
-        self.assertEqual(receipt["slot_id"], allocated["slot_id"])
-        self.assertEqual(receipt["cleanup"]["worktree_status"], "preserved")
-        self.assertTrue(receipt["cleanup"]["runtime_released"])
-        self.assertTrue(receipt["cleanup"]["ports_released"])
-        self.assertTrue(receipt["cleanup"]["database_released"])
+        self.assertEqual(released["slot_id"], allocated["slot_id"])
+        self.assertEqual(released["cleanup"]["worktree_status"], "preserved")
+        self.assertTrue(released["cleanup"]["runtime_released"])
+        self.assertTrue(released["cleanup"]["ports_released"])
+        self.assertTrue(released["cleanup"]["database_released"])
+        self.assertFalse((self.artifacts / "CAT-01" / "delivery-receipt.json").exists())
 
     def test_full_delivery_loop(self) -> None:
         body = "## 1. 任务目标\n\n" + envelope_block(VALID_ENVELOPE)
@@ -1628,7 +1371,7 @@ class TestEndToEnd(TempCaseMixin):
             }
         }
 
-        # --- Phase 0: 领单装载 ---
+        # --- Phase 0: 零 claim-receipt 原生 Issue 装载 ---
         with fake_cli_env(self.bin_dir, fake_config, self.calls):
             code, text = run_cli(
                 load_issue.main,
@@ -1636,7 +1379,6 @@ class TestEndToEnd(TempCaseMixin):
                     "--project-root", str(self.root),
                     "--issue", "#101",
                     "--platform", "github",
-                    "--claim-receipt", str(self.claim_path),
                     "--expected-claimant", "wf-e1-builder",
                     "--artifacts-dir", str(self.artifacts),
                     "--json",
@@ -1647,18 +1389,7 @@ class TestEndToEnd(TempCaseMixin):
         self.assertEqual(loaded["status"], "ok")
         envelope_path = Path(loaded["issue_envelope"])
 
-        # --- Phase 0: 槽位分配 ---
-        config_path = write_json(
-            self.root / ".issue-delivery.json",
-            {
-                "adapter": "mock",
-                "commands": {"static": [["go", "build", "./..."]]},
-                "slot": {"min_id": 1, "max_id": 2, "worktree_root": ".worktrees"},
-                "worktree": {"adapter": "command"},
-                "service": {"adapter": "mock"},
-                "database": {"adapter": "mock"},
-            },
-        )
+        # --- Phase 0: 零配置槽位分配 ---
         code, text = run_cli(
             slot_manager.main,
             [
@@ -1667,7 +1398,6 @@ class TestEndToEnd(TempCaseMixin):
                 "--plan-key", "CAT-01",
                 "--branch", "feat/CAT-01-minimal",
                 "--base-ref", "main",
-                "--config", str(config_path),
                 "--artifacts-dir", str(self.artifacts),
                 "--json",
             ],
@@ -1678,7 +1408,7 @@ class TestEndToEnd(TempCaseMixin):
         self.assertEqual(allocated["api_port"], 18001)
         worktree = Path(allocated["worktree_path"])
 
-        # --- Phase 1: 静态底线 ---
+        # --- Phase 1: 零配置静态底线（--adapter mock） ---
         code, text = run_cli(
             run_checks.main,
             [
@@ -1687,7 +1417,7 @@ class TestEndToEnd(TempCaseMixin):
                 "--mode", "static",
                 "--plan-key", "CAT-01",
                 "--slot-id", str(allocated["slot_id"]),
-                "--config", str(config_path),
+                "--adapter", "mock",
                 "--json",
             ],
         )
@@ -1717,52 +1447,9 @@ class TestEndToEnd(TempCaseMixin):
             validate_migrations.main,
             ["--project-root", str(worktree), "--base-ref", "main", "--json"],
         )
-        migrations = parse_single_json(text)
         self.assertEqual(code, 0)
 
-        # --- Phase 2: 证据包校验 ---
-        evidence_dir = self.artifacts / "CAT-01" / "r1"
-        evidence_dir.mkdir(parents=True, exist_ok=True)
-        trace = evidence_dir / "trace.zip"
-        trace.write_bytes(b"PK\x03\x04fake")
-        screenshot = evidence_dir / "failure.png"
-        screenshot.write_bytes(b"\x89PNG fake")
-        evidence_path = write_json(
-            evidence_dir / "evidence-pack.json",
-            {
-                "plan_key": "CAT-01",
-                "round": 1,
-                "ac_id": "AC-1",
-                "test_file": "tests/e2e/catalog/product-publish.spec.ts",
-                "test_name": "rejects publishing product when stock is zero",
-                "repro_command": "npx playwright test --grep @ac:CAT-01:AC-1",
-                "expected": "HTTP 422 with code STOCK_ZERO",
-                "actual": "HTTP 200 and status changed to PUBLISHED",
-                "artifacts": {
-                    "playwright_trace": str(trace),
-                    "screenshot": str(screenshot),
-                    "console_errors": ["boom"],
-                    "failed_http": [{"method": "POST", "url": "/api/v1/products/42/publish", "status": 200}],
-                    "server_log_window": "server.log",
-                },
-            },
-        )
-        code, text = run_cli(
-            validate_artifacts.main,
-            [
-                "--project-root", str(worktree),
-                "--kind", "evidence",
-                "--path", str(evidence_path),
-                "--plan-key", "CAT-01",
-                "--json",
-            ],
-        )
-        evidence = parse_single_json(text)
-        self.assertEqual(code, 0)
-        self.assertEqual(evidence["status"], "valid")
-        self.assertTrue(evidence["fingerprint"])
-
-        # --- Phase 4: 推送 PR（fake 远端） ---
+        # --- Phase 4: 推送 PR（fake 远端，不写冗余 delivery-receipt.json） ---
         remote = self.tmp / "remote.git"
         subprocess.run(["git", "init", "-q", "--bare", str(remote)], capture_output=True, shell=False)
         git(worktree, "remote", "add", "origin", str(remote))
@@ -1779,6 +1466,9 @@ class TestEndToEnd(TempCaseMixin):
                     "--base-ref", "main",
                     "--platform", "github",
                     "--plan-key", "CAT-01",
+                    "--issue-ref", loaded["issue_ref"],
+                    "--claim-ref", loaded["claim_ref"],
+                    "--title", loaded["issue_title"],
                     "--artifacts-dir", str(self.artifacts),
                     "--json",
                 ],
@@ -1788,24 +1478,7 @@ class TestEndToEnd(TempCaseMixin):
         self.assertEqual(published["status"], "pr_opened")
         self.assertEqual(published["pr_url"], "https://github.com/example/repo/pull/77")
         self.assertEqual(published["slot_id"], 1)
-
-        # --- 交付回执校验 ---
-        receipt_path = self.artifacts / "CAT-01" / "delivery-receipt.json"
-        self.assertTrue(receipt_path.is_file())
-        receipt_before_release = json.loads(receipt_path.read_text(encoding="utf-8"))
-        self.assertEqual(receipt_before_release["slot_id"], 1)
-        code, text = run_cli(
-            validate_artifacts.main,
-            [
-                "--project-root", str(worktree),
-                "--kind", "receipt",
-                "--path", str(receipt_path),
-                "--plan-key", "CAT-01",
-                "--json",
-            ],
-        )
-        self.assertEqual(code, 0)
-        self.assertEqual(parse_single_json(text)["status"], "valid")
+        self.assertFalse((self.artifacts / "CAT-01" / "delivery-receipt.json").exists())
 
         # --- Phase 4: 释放槽位 ---
         code, text = run_cli(
@@ -1814,7 +1487,6 @@ class TestEndToEnd(TempCaseMixin):
                 "release",
                 "--project-root", str(self.root),
                 "--plan-key", "CAT-01",
-                "--config", str(config_path),
                 "--artifacts-dir", str(self.artifacts),
                 "--json",
             ],
@@ -1822,15 +1494,11 @@ class TestEndToEnd(TempCaseMixin):
         released = parse_single_json(text)
         self.assertEqual(code, 0)
         self.assertEqual(released["status"], "released")
+        self.assertEqual(released["cleanup"]["worktree_status"], "removed")
+        self.assertTrue(released["cleanup"]["runtime_released"])
+        self.assertTrue(released["cleanup"]["ports_released"])
+        self.assertTrue(released["cleanup"]["database_released"])
         self.assertFalse(worktree.exists())
-
-        # 释放后回执的 cleanup 被回填
-        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
-        self.assertEqual(receipt["slot_id"], 1)
-        self.assertEqual(receipt["cleanup"]["worktree_status"], "removed")
-        self.assertTrue(receipt["cleanup"]["runtime_released"])
-        self.assertTrue(receipt["cleanup"]["ports_released"])
-        self.assertTrue(receipt["cleanup"]["database_released"])
 
 
 if __name__ == "__main__":

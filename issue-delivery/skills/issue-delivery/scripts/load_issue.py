@@ -1,24 +1,26 @@
 #!/usr/bin/env python3
-"""WF-E1 Phase 0 只读领单装载器（load_issue.py）。
+"""WF-E1 Phase 0 只读 Issue 装载器（load_issue.py）。
 
 职责：
-  1. 通过 ``gh`` / ``glab`` **只读** 拉取托管平台 Issue 正文。
+  1. 通过 ``gh`` / ``glab`` **只读** 拉取托管平台 Issue 正文、状态、标签与 assignees。
      本脚本绝不领取（claim）、绝不打标签（label）、绝不执行 CAS 写入，
      只允许 ``issue view`` / ``issue list`` 这类读取型子命令。
-  2. 校验外部领单回执（Claim Receipt）：``status=claimed``、``issue_ref`` 与
-     ``plan_key`` 匹配、``expectedClaimant`` 与 ``claimed_by`` 匹配。
-  3. 解析 Issue 正文中的新式 ``<!-- issue-envelope ... -->`` 载荷；
+  2. 直接以托管平台原生 Issue 为唯一真相源：
+     * 校验 Issue 未关闭（``state`` 为 open / opened）；
+     * 若显式传入 ``--expected-claimant``，校验其位于 Issue 的 ``assignees`` 中；
+     * 零手工 ``claim-receipt.json`` 前置文件。
+  3. 解析 Issue 正文中的 ``<!-- issue-envelope ... -->`` 载荷；
      若缺少 ``docs_anchors`` / ``acceptance_criteria``，先回退到
      ``docs/03-delivery-plan/issues-plan.json``，再回退到 5 区块 Markdown 正文解析。
-  4. 落盘 ``<artifacts-dir>/<plan_key>/issue.json`` 与
-     ``<artifacts-dir>/<plan_key>/issue-envelope.json``，并输出单一结构化回执。
+  4. 仅落盘内部运行时缓存 ``<artifacts-dir>/<plan_key>/issue-envelope.json``，
+     供下游门禁脚本复用，避免重复请求远端 API。
 
 用法：
     python3 scripts/load_issue.py --project-root <root> --issue <ref> \
-        --platform <auto|github|gitlab> --claim-receipt <path> \
-        --expected-claimant <name> --artifacts-dir <dir> [--json]
+        --platform <auto|github|gitlab|mock> [--expected-claimant <name>] \
+        --artifacts-dir <dir> [--json]
 
-退出码：0 成功；1 普通失败（契约不符 / 领单校验失败）；2 人工红线。
+退出码：0 成功；1 普通失败（契约不符 / Issue 已关闭或归属不匹配）；2 人工红线。
 """
 
 from __future__ import annotations
@@ -28,7 +30,6 @@ import json
 import re
 import subprocess
 import sys
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -47,7 +48,6 @@ if str(_JSON_SCHEMA_DIR) not in sys.path:
 import json_schema  # noqa: E402
 
 SCHEMA_DIR = SKILL_ROOT / "schemas"
-CLAIM_RECEIPT_SCHEMA = SCHEMA_DIR / "claim-receipt.schema.json"
 ISSUE_ENVELOPE_SCHEMA = SCHEMA_DIR / "issue-envelope.schema.json"
 
 ISSUES_PLAN_RELATIVE = Path("docs") / "03-delivery-plan" / "issues-plan.json"
@@ -66,8 +66,9 @@ ENVELOPE_BLOCK_RE = re.compile(
 
 
 def envelope_block(envelope: dict[str, Any]) -> str:
-    """渲染新式 ``<!-- issue-envelope ... -->`` 隐藏载荷。"""
+    """渲染 ``<!-- issue-envelope ... -->`` 隐藏载荷。"""
     return "<!-- issue-envelope\n" + json.dumps(envelope, ensure_ascii=False, indent=2) + "\n-->\n"
+
 
 SECTION_RE = re.compile(r"^##\s+(\d+)\s*[.、]\s*(.*)$")
 BACKTICK_RE = re.compile(r"`([^`]+)`")
@@ -81,10 +82,6 @@ AC_COMMAND_RE = re.compile(r"^\s*[-*]\s*(?:验证命令|verify command|command)\
 # --------------------------------------------------------------------------- #
 # 通用工具
 # --------------------------------------------------------------------------- #
-def _now_iso() -> str:
-    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
-
-
 def _load_schema(path: Path) -> dict[str, Any]:
     try:
         return json.loads(path.read_text(encoding="utf-8"))
@@ -110,6 +107,18 @@ def _normalize_ref(ref: str) -> str:
     if match:
         return match.group(1)
     return value.rstrip("/").lower()
+
+
+def _extract_assignees(raw_assignees: Any) -> list[str]:
+    names: list[str] = []
+    for item in raw_assignees or []:
+        if isinstance(item, dict):
+            name = str(item.get("login") or item.get("username") or item.get("name") or "").strip()
+        else:
+            name = str(item or "").strip()
+        if name and name not in names:
+            names.append(name)
+    return names
 
 
 def _run(argv: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
@@ -150,7 +159,7 @@ def detect_platform(project_root: Path, requested: str) -> str:
 
 
 def fetch_issue(platform: str, issue_ref: str, project_root: Path) -> dict[str, Any]:
-    """只读拉取 Issue 详情，统一成 ``{ref, number, title, body, url, state, labels}``。"""
+    """只读拉取 Issue 详情，统一成 ``{ref, number, title, body, url, state, labels, assignees}``。"""
     if platform == "github":
         argv = [
             "gh",
@@ -158,7 +167,7 @@ def fetch_issue(platform: str, issue_ref: str, project_root: Path) -> dict[str, 
             "view",
             issue_ref,
             "--json",
-            "number,title,body,state,url,labels",
+            "number,title,body,state,url,labels,assignees",
         ]
     else:
         argv = ["glab", "issue", "view", issue_ref, "--output", "json"]
@@ -184,10 +193,12 @@ def fetch_issue(platform: str, issue_ref: str, project_root: Path) -> dict[str, 
             "url": raw.get("url") or "",
             "state": raw.get("state") or "",
             "labels": labels,
+            "assignees": _extract_assignees(raw.get("assignees")),
         }
 
     labels = raw.get("labels") or []
     label_names = [str(item.get("name", "")) if isinstance(item, dict) else str(item) for item in labels]
+    raw_assignees = raw.get("assignees") or ([raw.get("assignee")] if raw.get("assignee") else [])
     return {
         "ref": f"#{raw.get('iid')}" if raw.get("iid") is not None else issue_ref,
         "number": raw.get("iid"),
@@ -196,19 +207,12 @@ def fetch_issue(platform: str, issue_ref: str, project_root: Path) -> dict[str, 
         "url": raw.get("web_url") or "",
         "state": raw.get("state") or "",
         "labels": label_names,
+        "assignees": _extract_assignees(raw_assignees),
     }
 
 
 def fetch_issue_mock(issue_ref: str) -> dict[str, Any]:
-    """离线 mock：把 ``--issue`` 视作本地 Issue JSON 文件路径。
-
-    支持三种文件形态：
-      1. 含 ``envelope`` 字段：直接给出 envelope 对象（正文可另带 5 区块 Markdown）；
-      2. 含 ``body`` 字段：视为托管平台返回的 Issue 载荷，正文内自带 envelope；
-      3. 直接给出载荷字段（``plan_key`` / ``issue_ref`` / ``claim_ref`` /
-         ``docs_anchors`` / ``acceptance_criteria`` / ``write_paths`` 等）：
-         自动合成为新式 ``<!-- issue-envelope -->`` 正文。
-    """
+    """离线 mock：把 ``--issue`` 视作本地 Issue JSON 文件路径。"""
     path = Path(issue_ref).expanduser()
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -227,8 +231,9 @@ def fetch_issue_mock(issue_ref: str) -> dict[str, Any]:
         "title": data.get("title") or "",
         "body": data.get("body") or "",
         "url": data.get("url") or "",
-        "state": data.get("state") or "",
+        "state": data.get("state") or "OPEN",
         "labels": data.get("labels") or [],
+        "assignees": _extract_assignees(data.get("assignees")),
     }
 
     explicit_envelope = data.get("envelope")
@@ -240,7 +245,7 @@ def fetch_issue_mock(issue_ref: str) -> dict[str, Any]:
     if "body" in data:
         return common
 
-    reserved = {"issue_ref", "claim_ref", "title", "url", "state", "number", "labels", "ref", "envelope"}
+    reserved = {"issue_ref", "claim_ref", "title", "url", "state", "number", "labels", "assignees", "ref", "envelope"}
     envelope = {key: value for key, value in data.items() if key not in reserved}
     payload = dict(common)
     payload["body"] = envelope_block(envelope)
@@ -252,7 +257,7 @@ def fetch_issue_mock(issue_ref: str) -> dict[str, Any]:
 # Envelope 解析与回退
 # --------------------------------------------------------------------------- #
 def parse_envelope_from_body(body: str) -> dict[str, Any] | None:
-    """解析新式 ``<!-- issue-envelope {...} -->`` 隐藏载荷。"""
+    """解析 ``<!-- issue-envelope {...} -->`` 隐藏载荷。"""
     for match in ENVELOPE_BLOCK_RE.finditer(body or ""):
         payload = match.group("payload").strip()
         if not payload:
@@ -299,12 +304,7 @@ def validate_docs_anchors(project_root: Path, anchors: list[str]) -> list[str]:
 
 
 def parse_legacy_sections(body: str) -> dict[str, Any]:
-    """回退解析：旧式 5 区块 Markdown 正文。
-
-    - 区块 2：权威设计锚点（docs_anchors）
-    - 区块 3：允许写入（write_paths）
-    - 区块 5：可机验验收标准（acceptance_criteria）
-    """
+    """回退解析：5 区块 Markdown 正文。"""
     sections: dict[int, list[str]] = {}
     current: int | None = None
     for line in (body or "").splitlines():
@@ -371,11 +371,10 @@ def load_issues_plan_entry(project_root: Path, plan_key: str, issue_ref: str) ->
         return None
 
     wanted = _normalize_ref(issue_ref)
-    for issue in issues:
-        if not isinstance(issue, dict):
-            continue
-        if str(issue.get("plan_key") or "") == plan_key:
-            return issue
+    if plan_key:
+        for issue in issues:
+            if isinstance(issue, dict) and str(issue.get("plan_key") or "") == plan_key:
+                return issue
     for issue in issues:
         if not isinstance(issue, dict):
             continue
@@ -384,43 +383,14 @@ def load_issues_plan_entry(project_root: Path, plan_key: str, issue_ref: str) ->
     return None
 
 
-# --------------------------------------------------------------------------- #
-# 领单回执校验
-# --------------------------------------------------------------------------- #
-def verify_claim_receipt(
-    receipt: dict[str, Any],
-    requested_issue: str,
-    fetched: dict[str, Any] | None,
-    expected_claimant: str,
-) -> list[str]:
-    """校验领单回执；返回错误列表（空列表表示通过）。"""
-    errors: list[str] = []
-    schema = _load_schema(CLAIM_RECEIPT_SCHEMA)
-    errors.extend(f"claim receipt: {msg}" for msg in json_schema.validate_instance(receipt, schema))
-
-    if receipt.get("status") != "claimed":
-        errors.append(f"claim receipt: status 必须为 'claimed'，当前为 {receipt.get('status')!r}")
-
-    wanted = _normalize_ref(requested_issue)
-    candidates = {_normalize_ref(requested_issue)}
-    if fetched:
-        if fetched.get("number") is not None:
-            candidates.add(_normalize_ref(str(fetched["number"])))
-        candidates.add(_normalize_ref(str(fetched.get("ref") or "")))
-        candidates.add(_normalize_ref(str(fetched.get("url") or "")))
-    candidates.discard("")
-    if wanted and _normalize_ref(str(receipt.get("issue_ref") or "")) not in candidates:
-        errors.append(
-            f"claim receipt: issue_ref={receipt.get('issue_ref')!r} 与目标 Issue {requested_issue!r} 不匹配"
-        )
-
-    if expected_claimant:
-        if str(receipt.get("claimed_by") or "") != expected_claimant:
-            errors.append(
-                f"claim receipt: claimed_by={receipt.get('claimed_by')!r} 与 expectedClaimant "
-                f"{expected_claimant!r} 不匹配"
-            )
-    return errors
+def _fallback_plan_key(fetched: dict[str, Any] | None, issue_ref: str) -> str:
+    if fetched and fetched.get("number") is not None:
+        return f"ISSUE-{fetched['number']}"
+    norm = _normalize_ref(issue_ref)
+    if norm.isdigit():
+        return f"ISSUE-{norm}"
+    cleaned = re.sub(r"[^A-Za-z0-9]+", "-", norm or "UNKNOWN").strip("-").upper()
+    return f"ISSUE-{cleaned or 'UNKNOWN'}"
 
 
 # --------------------------------------------------------------------------- #
@@ -430,20 +400,20 @@ def load_issue(
     project_root: Path,
     issue_ref: str,
     platform: str,
-    claim_receipt_path: Path,
     expected_claimant: str,
     artifacts_dir: Path,
 ) -> dict[str, Any]:
-    """执行只读装载，返回结构化回执。"""
+    """执行只读装载，直接以原生 Issue 为真相源，返回结构化回执。"""
     receipt: dict[str, Any] = {
         "status": "failed",
         "script": "load_issue",
         "plan_key": "",
         "issue_ref": issue_ref,
+        "issue_title": "",
         "claim_ref": "",
+        "assignees": [],
         "artifacts_dir": "",
         "issue_envelope": "",
-        "issue_artifact": "",
         "required_acs": "",
         "platform": platform,
         "envelope_source": {},
@@ -451,38 +421,10 @@ def load_issue(
         "warnings": [],
     }
 
-    try:
-        claim = json.loads(claim_receipt_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        receipt["errors"].append(f"无法读取 claim receipt {claim_receipt_path}: {exc}")
-        receipt["status"] = "blocked"
-        return receipt
-    if not isinstance(claim, dict):
-        receipt["errors"].append("claim receipt 必须是 JSON 对象")
-        receipt["status"] = "blocked"
-        return receipt
-
-    plan_key = str(claim.get("plan_key") or "")
-    receipt["plan_key"] = plan_key
-    receipt["claim_ref"] = str(claim.get("claim_ref") or "")
-
-    if not plan_key:
-        receipt["errors"].append("claim receipt 缺少 plan_key")
-        receipt["status"] = "blocked"
-        return receipt
-
-    plan_dir = artifacts_dir / plan_key
-    receipt["artifacts_dir"] = str(plan_dir)
-    receipt["issue_envelope"] = str(plan_dir / "issue-envelope.json")
-    receipt["issue_artifact"] = str(plan_dir / "issue.json")
-
-    # 只读拉取 Issue（失败不致命：领单回执本身仍需校验）。
     fetched: dict[str, Any] | None = None
-    requested_ref = issue_ref
     try:
         if platform == "mock":
             fetched = fetch_issue_mock(issue_ref)
-            requested_ref = ""
         else:
             fetched = fetch_issue(platform, issue_ref, project_root)
     except RuntimeError as exc:
@@ -490,21 +432,37 @@ def load_issue(
             receipt["errors"].append(str(exc))
             receipt["status"] = "blocked"
             return receipt
-        receipt["warnings"].append(f"Issue 拉取失败（继续使用本地回退）：{exc}")
-
-    claim_errors = verify_claim_receipt(claim, requested_ref, fetched, expected_claimant)
-    if claim_errors:
-        receipt["errors"].extend(claim_errors)
-        receipt["status"] = "blocked"
-        return receipt
+        receipt["warnings"].append(f"Issue 拉取失败（尝试本地 issues-plan 回退）：{exc}")
 
     if fetched:
-        # 统一以平台侧 Issue 引用回写（mock 模式下 --issue 是本地文件路径）。
         receipt["issue_ref"] = str(fetched.get("ref") or issue_ref)
+        receipt["issue_title"] = str(fetched.get("title") or "")
+        receipt["assignees"] = list(fetched.get("assignees") or [])
+
+        issue_state = str(fetched.get("state") or "").strip().lower()
+        if issue_state and issue_state not in ("open", "opened"):
+            receipt["errors"].append(f"目标 Issue {receipt['issue_ref']} 当前状态为 {fetched.get('state')!r}，非开启状态")
+            receipt["status"] = "blocked"
+            return receipt
+
+        if expected_claimant:
+            normalized_expected = expected_claimant.lstrip("@").strip().lower()
+            normalized_assignees = [name.lstrip("@").strip().lower() for name in receipt["assignees"]]
+            if normalized_assignees and normalized_expected not in normalized_assignees:
+                receipt["errors"].append(
+                    f"Issue {receipt['issue_ref']} 当前 assignees={receipt['assignees']!r} 不包含 expectedClaimant={expected_claimant!r}"
+                )
+                receipt["status"] = "blocked"
+                return receipt
+            if not normalized_assignees and platform != "mock":
+                receipt["errors"].append(
+                    f"Issue {receipt['issue_ref']} 尚未分配给 expectedClaimant={expected_claimant!r}（assignees 为空）"
+                )
+                receipt["status"] = "blocked"
+                return receipt
 
     body = fetched.get("body", "") if fetched else ""
     legacy = parse_legacy_sections(body)
-    plan_entry = load_issues_plan_entry(project_root, plan_key, issue_ref)
     sources: dict[str, str] = {}
 
     envelope = None
@@ -515,6 +473,13 @@ def load_issue(
         envelope = parse_envelope_from_body(body)
         if envelope is not None:
             sources["envelope"] = "issue_envelope"
+
+    plan_key = str((envelope or {}).get("plan_key") or "")
+    plan_entry = load_issues_plan_entry(project_root, plan_key, receipt["issue_ref"])
+    if not plan_key and isinstance(plan_entry, dict):
+        plan_key = str(plan_entry.get("plan_key") or "")
+    if not plan_key:
+        plan_key = _fallback_plan_key(fetched, receipt["issue_ref"])
 
     if envelope is None and isinstance(plan_entry, dict):
         envelope = {
@@ -549,12 +514,13 @@ def load_issue(
         receipt["status"] = "blocked"
         return receipt
 
-    if str(envelope.get("plan_key") or "") != plan_key:
-        receipt["errors"].append(
-            f"envelope plan_key={envelope.get('plan_key')!r} 与 claim receipt plan_key={plan_key!r} 不匹配"
-        )
-        receipt["status"] = "blocked"
-        return receipt
+    receipt["plan_key"] = plan_key
+    claimant_label = expected_claimant or (receipt["assignees"][0] if receipt["assignees"] else "open")
+    receipt["claim_ref"] = f"issue:{receipt['issue_ref']}@{claimant_label}"
+
+    plan_dir = artifacts_dir / plan_key
+    receipt["artifacts_dir"] = str(plan_dir)
+    receipt["issue_envelope"] = str(plan_dir / "issue-envelope.json")
 
     if not envelope.get("docs_anchors"):
         if plan_entry and plan_entry.get("docs_anchors"):
@@ -604,18 +570,6 @@ def load_issue(
     acs = envelope.get("acceptance_criteria") or []
     receipt["required_acs"] = ",".join(str(item.get("id")) for item in acs if isinstance(item, dict))
 
-    issue_payload = {
-        "plan_key": plan_key,
-        "platform": platform,
-        "issue_ref": receipt["issue_ref"],
-        "requested_ref": issue_ref,
-        "fetched_issue": fetched,
-        "claim_receipt": claim,
-        "expected_claimant": expected_claimant,
-        "envelope_source": sources,
-        "loaded_at": _now_iso(),
-    }
-    _write_json_atomic(plan_dir / "issue.json", issue_payload)
     _write_json_atomic(plan_dir / "issue-envelope.json", envelope)
 
     receipt["status"] = "ok"
@@ -623,29 +577,28 @@ def load_issue(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="WF-E1 只读领单装载器")
+    parser = argparse.ArgumentParser(description="WF-E1 只读 Issue 装载器（零 claim-receipt 文件）")
     parser.add_argument("--project-root", required=True, help="仓库根目录")
-    parser.add_argument("--issue", required=True, help="Issue 引用（编号或 #编号）")
+    parser.add_argument("--issue", required=True, help="Issue 引用（编号、#编号或 URL）")
     parser.add_argument("--platform", default="auto", choices=["auto", "github", "gitlab", "mock"])
-    parser.add_argument("--claim-receipt", required=True, help="Claim Receipt JSON 路径")
-    parser.add_argument("--expected-claimant", default="", help="期望的领取者标识")
+    parser.add_argument("--expected-claimant", default="", help="可选：期望的 assignee 标识")
     parser.add_argument("--artifacts-dir", required=True, help="产物根目录（内部按 <plan_key> 分层）")
     parser.add_argument("--json", action="store_true", help="stdout 输出单一 JSON 对象")
     args = parser.parse_args(argv)
 
     project_root = Path(args.project_root).expanduser().resolve()
     artifacts_dir = Path(args.artifacts_dir).expanduser().resolve()
-    claim_receipt_path = Path(args.claim_receipt).expanduser().resolve()
 
     receipt: dict[str, Any] = {
         "status": "failed",
         "script": "load_issue",
         "plan_key": "",
         "issue_ref": args.issue,
+        "issue_title": "",
         "claim_ref": "",
+        "assignees": [],
         "artifacts_dir": "",
         "issue_envelope": "",
-        "issue_artifact": "",
         "required_acs": "",
         "platform": args.platform,
         "envelope_source": {},
@@ -667,7 +620,6 @@ def main(argv: list[str] | None = None) -> int:
         project_root=project_root,
         issue_ref=args.issue,
         platform=platform,
-        claim_receipt_path=claim_receipt_path,
         expected_claimant=args.expected_claimant,
         artifacts_dir=artifacts_dir,
     )

@@ -7,12 +7,12 @@
      ``plan_key`` 但分支不同的 PR/MR，判定为违规并拒绝创建。
   3. **绝不 merge**：本脚本不含任何 merge / merge-queue / approve 调用。
   4. ``--smoke``：冒烟模式，**禁止 push 与任何远端写操作**，直接返回 fake ``pr_opened`` 回执。
-  5. 输出结构化回执并落盘 ``<artifacts-dir>/<plan_key>/delivery-receipt.json``。
+  5. 直接通过 stdout 返回结构化 JSON 回执，不落盘冗余 ``delivery-receipt.json``。
 
 用法：
     python3 scripts/publish_pr.py --project-root <worktree> --issue-envelope <path> \
         --branch <branch> --base-ref main --platform <auto|github|gitlab> \
-        --plan-key <key> --artifacts-dir <dir> [--smoke] [--json]
+        --plan-key <key> --artifacts-dir <dir> [--issue-ref <ref>] [--title <title>] [--smoke] [--json]
 
 退出码：0 成功（PR 已存在或已创建）；1 普通失败；2 人工红线（1:1:1 违规）。
 """
@@ -43,7 +43,6 @@ import json_schema  # noqa: E402
 
 SCHEMA_DIR = SKILL_ROOT / "schemas"
 ISSUE_ENVELOPE_SCHEMA = SCHEMA_DIR / "issue-envelope.schema.json"
-DELIVERY_RECEIPT_SCHEMA = SCHEMA_DIR / "delivery-receipt.schema.json"
 
 # 禁止出现的远端写语义：任何 merge / approve / close 动作都不得出现在本脚本中。
 FORBIDDEN_VERBS = ("merge", "approve", "reopen", "close")
@@ -60,13 +59,6 @@ def _read_json(path: Path) -> Any:
         return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return None
-
-
-def _write_json_atomic(path: Path, payload: Any) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    tmp.replace(path)
 
 
 def _run(argv: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
@@ -157,7 +149,6 @@ def _parse_pr_list(platform: str, stdout: str) -> list[dict[str, Any]]:
     if isinstance(data, dict) and isinstance(data.get("nodes"), list):
         return [_normalize_pr(item, platform) for item in data["nodes"] if isinstance(item, dict)]
 
-    # 退化为文本解析：抽取 (分支, URL) 组合。
     results: list[dict[str, Any]] = []
     for line in text.splitlines():
         match = URL_RE.search(line)
@@ -268,7 +259,8 @@ def render_pr_body(
 
     if issue and issue.get("issue_ref"):
         issue_ref_str = str(issue.get("issue_ref"))
-        lines.append(f"来源 Issue: {issue_ref_str}（claim_ref: {issue.get('claim_ref', '')}）")
+        claim_note = f"（claim_ref: {issue.get('claim_ref')}）" if issue.get("claim_ref") else ""
+        lines.append(f"来源 Issue: {issue_ref_str}{claim_note}")
         num_match = re.search(r"(?:#|/(?:issues|work_items)/)([1-9][0-9]*)(?:$|[/?#\s])", issue_ref_str)
         if not num_match and re.fullmatch(r"[1-9][0-9]*", issue_ref_str.strip()):
             num_match = re.fullmatch(r"([1-9][0-9]*)", issue_ref_str.strip())
@@ -349,16 +341,14 @@ def publish_pr(
         result["status"] = "red_line"
         return result
 
-    issue_payload = _read_json(plan_dir / "issue.json")
-    issue_info: dict[str, Any] = {}
-    if isinstance(issue_payload, dict):
-        issue_info = {
-            "issue_ref": str(issue_payload.get("issue_ref") or ""),
-            "claim_ref": str((issue_payload.get("claim_receipt") or {}).get("claim_ref") or ""),
-            "title": str(((issue_payload.get("fetched_issue") or {}) or {}).get("title") or ""),
-        }
-    result["issue_ref"] = issue_info.get("issue_ref", "") or issue_ref_override
-    result["claim_ref"] = issue_info.get("claim_ref", "") or claim_ref_override
+    result["issue_ref"] = issue_ref_override or "unknown"
+    result["claim_ref"] = claim_ref_override or f"issue:{result['issue_ref']}"
+    issue_info = {
+        "issue_ref": issue_ref_override,
+        "claim_ref": claim_ref_override,
+        "title": title,
+    }
+
     registry_root = _resolve_registry_root(project_root)
     registry = _read_json(registry_root / ".issue-delivery" / "slots.json")
     if isinstance(registry, dict):
@@ -368,12 +358,6 @@ def publish_pr(
                 result["slot_id"] = int(lease.get("slot_id", 0))
             except (TypeError, ValueError):
                 result["slot_id"] = 0
-    if not result["issue_ref"]:
-        result["issue_ref"] = "unknown"
-        result["warnings"].append("缺少 issue.json 且未提供 --issue-ref：回执 issue_ref 使用占位值 unknown")
-    if not result["claim_ref"]:
-        result["claim_ref"] = "unknown"
-        result["warnings"].append("缺少 issue.json 且未提供 --claim-ref：回执 claim_ref 使用占位值 unknown")
 
     justification = _load_justification(plan_dir)
 
@@ -382,8 +366,8 @@ def publish_pr(
         issue_num_match = re.fullmatch(r"([1-9][0-9]*)", result["issue_ref"].strip())
     issue_suffix = f" (#{issue_num_match.group(1)})" if issue_num_match else ""
     default_summary = f"{envelope.get('subsystem_id', 'core')} slice delivery".strip()
-    pr_title = title or issue_info.get("title") or f"feat({plan_key.lower()}): {default_summary}{issue_suffix}"
-    body = render_pr_body(plan_key, envelope, issue_info or None, justification)
+    pr_title = title or f"feat({plan_key.lower()}): {default_summary}{issue_suffix}"
+    body = render_pr_body(plan_key, envelope, issue_info if issue_ref_override else None, justification)
 
     # ---- smoke / mock 平台：禁止 push 与任何远端写操作 ----
     if smoke:
@@ -391,7 +375,6 @@ def publish_pr(
         result["pr_url"] = SMOKE_PR_URL_TEMPLATE.format(plan_key=plan_key)
         result["reused"] = False
         result["warnings"].append("smoke 模式：未执行 push / PR 创建等任何远端写操作")
-        _write_delivery_receipt(project_root, plan_dir, plan_key, result, artifacts_dir)
         return result
 
     try:
@@ -406,7 +389,6 @@ def publish_pr(
         result["pr_url"] = MOCK_PR_URL_TEMPLATE.format(plan_key=plan_key)
         result["reused"] = False
         result["warnings"].append("mock 平台：未执行 push / PR 创建等任何远端读写操作")
-        _write_delivery_receipt(project_root, plan_dir, plan_key, result, artifacts_dir)
         return result
 
     try:
@@ -435,7 +417,6 @@ def publish_pr(
         result["pr_url"] = same_branch[0].get("url") or ""
         result["reused"] = True
         result["warnings"].append(f"复用既有 PR/MR：{result['pr_url']}")
-        _write_delivery_receipt(project_root, plan_dir, plan_key, result, artifacts_dir)
         return result
 
     push = subprocess.run(
@@ -493,16 +474,10 @@ def publish_pr(
     result["reused"] = False
     if not result["pr_url"]:
         result["warnings"].append("PR/MR 已创建但未解析到 URL")
-    _write_delivery_receipt(project_root, plan_dir, plan_key, result, artifacts_dir)
     return result
 
 
 def _load_justification(plan_dir: Path) -> dict[str, Any] | None:
-    json_path = plan_dir / "test-diff-justification.json"
-    payload = _read_json(json_path)
-    if isinstance(payload, dict):
-        return payload
-
     markdown_path = plan_dir / "test-diff-justification.md"
     if not markdown_path.is_file():
         return None
@@ -527,55 +502,6 @@ def _load_justification(plan_dir: Path) -> dict[str, Any] | None:
     return {"rows": rows} if rows else None
 
 
-def _write_delivery_receipt(
-    project_root: Path,
-    plan_dir: Path,
-    plan_key: str,
-    result: dict[str, Any],
-    artifacts_dir: Path,
-) -> None:
-    """落盘 delivery receipt（符合 delivery-receipt.schema.json）。"""
-    slot_id = int(result.get("slot_id") or 0)
-    worktree_status = "not_created"
-    registry_root = _resolve_registry_root(project_root)
-    registry = _read_json(registry_root / ".issue-delivery" / "slots.json")
-    if isinstance(registry, dict):
-        lease = (registry.get("slots") or {}).get(plan_key)
-        if isinstance(lease, dict):
-            try:
-                slot_id = int(lease.get("slot_id", slot_id))
-            except (TypeError, ValueError):
-                pass
-            worktree = Path(str(lease.get("worktree_path") or ""))
-            if str(lease.get("worktree_path") or "") and worktree.exists():
-                worktree_status = "preserved"
-
-    receipt = {
-        "status": result.get("status", "pr_opened"),
-        "plan_key": plan_key,
-        "issue_ref": result.get("issue_ref", ""),
-        "claim_ref": result.get("claim_ref", ""),
-        "branch": result.get("branch", ""),
-        "slot_id": slot_id,
-        "artifacts_dir": str(plan_dir),
-        "pr_url": result.get("pr_url", ""),
-        "cleanup": {
-            "runtime_released": False,
-            "ports_released": False,
-            "database_released": False,
-            "worktree_status": worktree_status,
-        },
-    }
-    schema = _read_json(DELIVERY_RECEIPT_SCHEMA) or {}
-    errors = json_schema.validate_instance(receipt, schema)
-    if errors:
-        result.setdefault("warnings", []).append(
-            "delivery receipt 未通过 Schema 校验：" + "; ".join(errors)
-        )
-        return
-    _write_json_atomic(plan_dir / "delivery-receipt.json", receipt)
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="WF-E1 PR/MR 推送器")
     parser.add_argument("--project-root", required=True, help="工作树根目录")
@@ -587,8 +513,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--artifacts-dir", required=True, help="产物根目录（内部按 <plan_key> 分层）")
     parser.add_argument("--remote", default="origin")
     parser.add_argument("--title", default="")
-    parser.add_argument("--issue-ref", default="", help="Issue 引用（缺省从 <artifacts-dir>/<plan_key>/issue.json 读取）")
-    parser.add_argument("--claim-ref", default="", help="领单回执引用（缺省从 issue.json 读取）")
+    parser.add_argument("--issue-ref", default="", help="Issue 引用（如 #42）")
+    parser.add_argument("--claim-ref", default="", help="可选领单标识")
     parser.add_argument("--smoke", action="store_true", help="冒烟模式：禁止 push 与远端写操作")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)

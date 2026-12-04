@@ -20,8 +20,8 @@ args:
     default: .agents/skills/issue-delivery
   issueDeliveryConfig:
     type: string
-    description: WF-E1 slot_manager/run_checks 共用 argv 配置
-    default: .agents/skills/issue-delivery/.issue-delivery.example.json
+    description: 可选：WF-E1 slot_manager/run_checks 覆盖配置（留空则零配置自动探测）
+    default: ""
   platform:
     type: string
     description: PR 托管平台：github 或 gitlab
@@ -1802,7 +1802,7 @@ const adapter: RemediationAdapter = {
       "--pr-base", pr.base_branch,
       "--project-root", stringArg("projectRoot", "."),
       "--issue-delivery-root", stringArg("issueDeliveryRoot", ".agents/skills/issue-delivery"),
-      "--config", stringArg("issueDeliveryConfig", ".agents/skills/issue-delivery/.issue-delivery.example.json"),
+      ...(stringArg("issueDeliveryConfig", "") ? ["--config", stringArg("issueDeliveryConfig", "")] : []),
     ]);
     if (result.exitCode !== 0 || result.data === undefined) {
       throw new Error(commandFailure("slot acquire", result));
@@ -1814,7 +1814,7 @@ const adapter: RemediationAdapter = {
       "--event", currentEventPath,
       "--project-root", stringArg("projectRoot", "."),
       "--issue-delivery-root", stringArg("issueDeliveryRoot", ".agents/skills/issue-delivery"),
-      "--config", stringArg("issueDeliveryConfig", ".agents/skills/issue-delivery/.issue-delivery.example.json"),
+      ...(stringArg("issueDeliveryConfig", "") ? ["--config", stringArg("issueDeliveryConfig", "")] : []),
       ...(preserveWorktree ? ["--preserve"] : []),
     ]);
     return {
@@ -1867,7 +1867,7 @@ const adapter: RemediationAdapter = {
       "--event", currentEventPath,
       "--project-root", stringArg("projectRoot", "."),
       "--issue-delivery-root", stringArg("issueDeliveryRoot", ".agents/skills/issue-delivery"),
-      "--config", stringArg("issueDeliveryConfig", ".agents/skills/issue-delivery/.issue-delivery.example.json"),
+      ...(stringArg("issueDeliveryConfig", "") ? ["--config", stringArg("issueDeliveryConfig", "")] : []),
     ]).then(command);
   },
   runFailedFlow(worktreePath, _argv) {

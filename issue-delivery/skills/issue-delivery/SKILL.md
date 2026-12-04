@@ -1,6 +1,6 @@
 ---
 name: issue-delivery
-description: WF-E1 单 Issue 切片交付与局部黑盒验收工作流。当用户已经由外部调度器或人工领取一条标准 Issue，并提供 claim receipt，要求完成 Phase 0–4、实现切片、运行真实局部黑盒、熔断只读根因调查、推送唯一 PR 并释放槽位时使用；触发语包括“WF-E1”“issue-delivery”“交付这个已领取 Issue”“单 Issue 切片交付”“领取后推送唯一 PR”。不用于未领取 Issue、设计文档编写或既有 PR 自愈。
+description: WF-E1 单 Issue 切片交付与局部黑盒验收工作流。零配置零中间 JSON 交接：只需传入托管平台标准 Issue 编号或 URL，自动校验 Issue 处于 open 状态并推断项目构建/静态检查命令，完成 Phase 0–4、实现切片、运行真实局部黑盒、熔断只读根因调查、推送唯一 PR 并释放槽位；触发语包括“WF-E1”“issue-delivery”“交付这个 Issue”“单 Issue 切片交付”。不用于设计文档编写或既有 PR 自愈。
 category: execution
 version: 1.0.0
 injectAgentsMd: false
@@ -8,17 +8,16 @@ injectAgentsMd: false
 
 # WF-E1 单 Issue 切片交付
 
-本 Skill 是 WF-E1 的执行层入口。它消费**外部已领取**的标准 Issue 与 claim receipt，在隔离 Worktree 和热环境中完成 Phase 0–4，最终只创建或更新一个 PR/MR，并释放本地槽位。工作流不负责原子领取，不等待远端 CI，不合并 PR。
+本 Skill 是 WF-E1 的执行层入口。它直接消费 GitHub/GitLab 原生标准 Issue（零 `.issue-delivery.json` 配置文件、零 `claim-receipt.json` 前置文件），在隔离 Worktree 和热环境中完成 Phase 0–4，最终只创建或更新一个 PR/MR，并释放本地槽位。工作流不等待远端 CI，不合并 PR。
 
 ## 触发契约
 
 满足以下条件时运行：
 
-- 已存在一条标准 Issue，包含 5 个可见区块或隐藏 `<!-- issue-envelope -->` 载荷；
-- Issue 已由用户或外部调度器领取，并提供 claim receipt；
+- 已存在一条处于 open 状态的标准 Issue，包含 5 个可见区块或隐藏 `<!-- issue-envelope -->` 载荷；
 - 需要从实现、局部黑盒验收、失败调查一直推进到唯一 PR/MR。
 
-缺少 Issue、claim receipt 或 `expectedClaimant` 时不要启动。未领取 Issue 先返回领取层；既有 PR 的 CI 失败或 Review 修复不属于本 Skill。
+缺少 `issue` 时不要启动；既有 PR 的 CI 失败或 Review 修复交由 `pr-remediation`。
 
 ## 安装
 
@@ -60,12 +59,12 @@ python3 skills/issue-delivery/scripts/install.py --target /absolute/path/to/proj
 | `references/personas/tester.md` | Tester 角色与黑盒验收边界 |
 | `references/personas/investigator.md` | Investigator 只读调查边界 |
 | `references/blueprint/00-实现契约与阶段规范.md` | Phase 0–4 权威阶段契约 |
-| `schemas/*.schema.json` | Issue、claim、repair、justification、delivery 回执契约 |
-| `scripts/load_issue.py` | Issue 与 claim receipt 只读装载 |
-| `scripts/slot_manager.py` | Worktree、端口、数据库和槽位租约 |
-| `scripts/run_checks.py` | migrate、health、static、acceptance 命令适配 |
-| `scripts/validate_*.py` | 写边界、迁移、工件与 Schema 门禁 |
-| `scripts/publish_pr.py` | 唯一 PR/MR 发布与幂等账本 |
+| `schemas/*.schema.json` | Issue envelope、test-diff-justification 与 repair-contract 契约 |
+| `scripts/load_issue.py` | 原生 Issue 只读装载（校验 open 状态与可选 assignee） |
+| `scripts/slot_manager.py` | Worktree、端口、数据库和槽位租约（零配置默认槽位 1–8） |
+| `scripts/run_checks.py` | 零配置自动探测 Go/TS 静态底线与 AC 验收命令（支持 `--adapter mock`） |
+| `scripts/validate_*.py` | `write_paths` 写边界与迁移时间戳门禁 |
+| `scripts/publish_pr.py` | 唯一 PR/MR 发布与幂等校验（stdout 直接回传结果，不落盘冗余回执） |
 | `scripts/audit_workflow_design.py` | R1–R7 静态设计审计 |
 | `tools/json_schema.py` | 零第三方依赖 Schema 校验器 |
 | `tools/validate_test_suite.py` | 六项黑盒测试治理门禁 |
@@ -77,16 +76,15 @@ Evidence Pack 的唯一权威 Schema 位于 `<skillsRoot>/blackbox-test-governan
 
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
-| `projectRoot` | `.` | 目标项目根目录；配置读取 `<projectRoot>/.issue-delivery.json` |
+| `projectRoot` | `.` | 目标项目根目录（零配置约定优于配置，自动识别 `go.mod` / `server/go.mod` / `tsconfig.json` / `web/tsconfig.json`） |
 | `skillRoot` | `.agents/skills/issue-delivery` | 本 Skill 安装根目录 |
-| `skillsRoot` | `.agents/skills` | 三个 sibling 治理 Skill 的父目录 |
+| `skillsRoot` | `.agents/skills` | 第一层全局治理 Skill 的父目录 |
 | `validateTestSuiteScript` | `<skillRoot>/tools/validate_test_suite.py` | 六项测试治理门禁脚本 |
-| `issue` | 必填 | 已领取的 Issue 编号或 URL |
-| `claimReceipt` | 必填 | 外部 claim receipt JSON 路径 |
-| `expectedClaimant` | 必填 | 必须与 receipt 的 `claimed_by` 一致 |
+| `issue` | 必填 | 标准 Issue 编号或 URL（**唯一必填参数**） |
+| `expectedClaimant` | 空字符串（可选） | 传入时核验其位于 Issue 原生 `assignees` 列表中 |
 | `platform` | `auto` | `github`、`gitlab` 或 `auto` |
 | `baseRef` | `main` | 静态底线与测试 diff 比较基线 |
-| `smokeMode` | `false` | 使用 mock/fake adapter，禁止真实 push 与远端写操作 |
+| `smokeMode` | `false` | 使用 `--adapter mock`，禁止真实 push 与远端写操作 |
 
 `skillRoot` 与 `skillsRoot` 必须是目标运行项目可解析的路径；推荐传绝对路径，或使用相对于目标项目根目录的路径。自定义 Skill 位置时，同时调整 `validateTestSuiteScript`。
 
@@ -94,7 +92,7 @@ Evidence Pack 的唯一权威 Schema 位于 `<skillsRoot>/blackbox-test-governan
 
 | 阶段 | 主体 | 出口 |
 | --- | --- | --- |
-| Phase 0 | 工作流脚本 | claim 归属校验通过，合规分支、槽位、迁移与健康探针就绪 |
+| Phase 0 | 工作流脚本 | 原生 Issue 状态（及可选 assignee）校验通过，合规分支、槽位、迁移与健康探针就绪 |
 | Phase 1 | Builder | `write_paths`、迁移与静态底线通过 |
 | Phase 2 | Tester | 8 轮零文件负反馈内 L1/L2 局部真实黑盒与 L3 六项测试治理门禁通过 |
 | Phase 3 | Investigator | 停滞/震荡熔断后内存返回四类 `InvestigationRelay`（`code_defect` / `test_defect` / `design_conflict` / `environment_blocker`） |

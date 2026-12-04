@@ -1,6 +1,6 @@
 /* zcode-workflow
-description: WF-E1 单 Issue 切片交付：校验外部领取凭据、启动隔离热环境、Builder 实现、Tester 局部黑盒验收、8 轮零文件交接负反馈与停滞/震荡熔断调查、推送唯一 PR 并释放槽位。
-whenToUse: 已由外部调度器或用户领取一条标准 Issue，并具备 claim receipt 时运行。工作流只负责本地 Phase 0–4 交付，不等待远端 CI、Merge Queue 或人工审批，也不合并 PR。
+description: WF-E1 单 Issue 切片交付：零配置开箱即用，直接读取托管平台原生 Issue、启动隔离槽位、Builder 实现、Tester 局部黑盒验收、8 轮零文件交接负反馈与停滞/震荡熔断调查、推送唯一 PR 并释放槽位。
+whenToUse: 交付一条标准 Issue 时运行，仅需传入 issue 编号或 URL（无需 .issue-delivery.json 或 claim-receipt.json）。工作流只负责本地 Phase 0–4 交付，不等待远端 CI、Merge Queue 或人工审批，也不合并 PR。
 args:
   projectRoot:
     type: string
@@ -20,17 +20,15 @@ args:
     default: .agents/skills/issue-delivery/tools/validate_test_suite.py
   issue:
     type: string
-    description: 已领取的 Issue 编号或 URL
+    description: 目标 Issue 编号或 URL
   platform:
     type: string
     description: github、gitlab 或 auto
     default: auto
-  claimReceipt:
-    type: string
-    description: 外部领取凭据 JSON 路径
   expectedClaimant:
     type: string
-    description: 当前操作者标识，必须与 claim receipt 的 claimed_by 一致
+    description: 可选：期望的 Issue assignee 标识（为空时不强校验）
+    default: ""
   baseRef:
     type: string
     description: 静态底线与测试 diff 比较基线
@@ -47,6 +45,7 @@ interface LoadReceipt {
   status: string;
   plan_key: string;
   issue_ref: string;
+  issue_title?: string;
   claim_ref: string;
   artifacts_dir: string;
   issue_envelope: string;
@@ -127,13 +126,13 @@ const validateTestSuiteScript = String(
 ).trim();
 const issueRef = String(args.issue ?? "").trim();
 const platform = String(args.platform ?? "auto").trim() || "auto";
-const claimReceipt = String(args.claimReceipt ?? "").trim();
 const expectedClaimant = String(args.expectedClaimant ?? "").trim();
 const baseRef = String(args.baseRef ?? "main").trim() || "main";
 const smokeMode = args.smokeMode === true;
+const checkAdapterArgs = smokeMode ? ["--adapter", "mock"] : [];
 
-if (!issueRef || !claimReceipt || !expectedClaimant) {
-  throw new Error("issue、claimReceipt 与 expectedClaimant 为必填参数");
+if (!issueRef) {
+  throw new Error("issue 为必填参数");
 }
 
 const artifactsRoot = `${projectRoot}/.artifacts`;
@@ -141,15 +140,14 @@ const loadArgs = scriptArgs(skillRoot, "load_issue.py", [
   "--project-root", projectRoot,
   "--issue", issueRef,
   "--platform", platform,
-  "--claim-receipt", claimReceipt,
-  "--expected-claimant", expectedClaimant,
+  ...(expectedClaimant ? ["--expected-claimant", expectedClaimant] : []),
   "--artifacts-dir", artifactsRoot,
   "--json",
 ]);
 
 const loadResult = await world.run("python3", loadArgs, { output: { tail: 16_384 } });
 if (loadResult.exitCode != 0) {
-  throw new Error(`Phase 0 Issue/领取凭据校验失败：\n${loadResult.stdout}\n${loadResult.stderr}`);
+  throw new Error(`Phase 0 Issue 装载与归属校验失败：\n${loadResult.stdout}\n${loadResult.stderr}`);
 }
 const loaded = parseJson<LoadReceipt>(loadResult.stdout);
 const planKey = loaded.plan_key;
@@ -174,11 +172,11 @@ async function runHealthProbe(worktree: string, slotId: number): Promise<{ ok: b
     "python3",
     scriptArgs(skillRoot, "run_checks.py", [
       "--project-root", worktree,
-      "--config", `${projectRoot}/.issue-delivery.json`,
       "--issue-envelope", envelopePath,
       "--mode", "health",
       "--plan-key", planKey,
       "--slot-id", String(slotId),
+      ...checkAdapterArgs,
       "--json",
     ]),
     { output: { tail: 16_384 } },
@@ -233,11 +231,11 @@ async function runStaticGates(
     "python3",
     scriptArgs(skillRoot, "run_checks.py", [
       "--project-root", worktree,
-      "--config", `${projectRoot}/.issue-delivery.json`,
       "--issue-envelope", envelopePath,
       "--mode", "static",
       "--plan-key", planKey,
       "--slot-id", String(slotId),
+      ...checkAdapterArgs,
       "--json",
     ]),
     { output: { tail: 16_384 } },
@@ -257,11 +255,11 @@ async function runAcceptance(
     "python3",
     scriptArgs(skillRoot, "run_checks.py", [
       "--project-root", worktree,
-      "--config", `${projectRoot}/.issue-delivery.json`,
       "--issue-envelope", envelopePath,
       "--mode", "acceptance",
       "--plan-key", planKey,
       "--slot-id", String(slotId),
+      ...checkAdapterArgs,
       "--json",
     ]),
     { output: { tail: 16_384 } },
@@ -414,9 +412,9 @@ let outcome: WorkflowOutcome = {
 
 try {
   // ===========================================================================
-  // Phase 0: 领取凭据校验与隔离热环境启动
+  // Phase 0: 原生 Issue 装载与隔离槽位启动
   // ===========================================================================
-  phase("Phase 0: 领取凭据校验与隔离热环境启动");
+  phase("Phase 0: 原生 Issue 装载与隔离槽位启动");
 
   const allocate = await world.run(
     "python3",
@@ -426,7 +424,6 @@ try {
       "--plan-key", planKey,
       "--branch", branch,
       "--base-ref", baseRef,
-      "--config", `${projectRoot}/.issue-delivery.json`,
       "--artifacts-dir", artifactsRoot,
       "--json",
     ]),
@@ -442,11 +439,11 @@ try {
     "python3",
     scriptArgs(skillRoot, "run_checks.py", [
       "--project-root", slot.worktree_path,
-      "--config", `${projectRoot}/.issue-delivery.json`,
       "--issue-envelope", envelopePath,
       "--mode", "migrate",
       "--plan-key", planKey,
       "--slot-id", String(slot.slot_id),
+      ...checkAdapterArgs,
       "--json",
     ]),
     { output: { tail: 16_384 } },
@@ -852,6 +849,9 @@ try {
       "--platform", platform,
       "--plan-key", planKey,
       "--artifacts-dir", artifactsRoot,
+      "--issue-ref", loaded.issue_ref,
+      "--claim-ref", loaded.claim_ref,
+      ...(loaded.issue_title ? ["--title", loaded.issue_title] : []),
       "--json",
     ]);
     if (smokeMode) publishArgs.push("--smoke");
@@ -926,9 +926,7 @@ try {
       "release",
       "--project-root", projectRoot,
       "--plan-key", planKey,
-      "--config", `${projectRoot}/.issue-delivery.json`,
       "--artifacts-dir", artifactsRoot,
-      "--receipt-status", outcome.status,
       "--json",
     ]);
     if (preserveWorktree) releaseArgs.push("--preserve-worktree");

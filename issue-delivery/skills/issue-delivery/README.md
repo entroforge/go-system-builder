@@ -1,6 +1,6 @@
 # WF-E1 Issue Delivery Skill
 
-`issue-delivery` 是可安装的 WF-E1 执行层 Skill 包：消费外部已领取的标准 Issue 与 claim receipt，在隔离热环境中完成实现、局部黑盒验收、只读根因调查和唯一 PR/MR 发布。
+`issue-delivery` 是可安装的 WF-E1 执行层 Skill 包：零配置、零中间 JSON 交接，直接消费 GitHub/GitLab 原生标准 Issue，在隔离热环境中完成实现、局部黑盒验收、只读根因调查和唯一 PR/MR 发布。
 
 资源仓库只保存可见源包与构建入口；安装后的 `.agents/` 与 `.zcode/` 属于目标项目运行态。
 
@@ -83,16 +83,13 @@ python3 skills/issue-delivery/scripts/install.py \
 
 安装器不读取或修改目标项目 `AGENTS.md`。工作流通过 `injectAgentsMd: false` 和显式读取 `references/agents-md.md` 注入公共铁律。
 
-## 目标项目配置
+## 零配置约定（开箱即用）
 
-把示例配置复制到目标项目根目录并按技术栈调整：
+目标项目**无需创建任何 `.issue-delivery.json` 或 `claim-receipt.json`**，安装后即可直接运行：
 
-```bash
-cp /absolute/path/to/resource-repo/skills/issue-delivery/.issue-delivery.example.json \
-  /absolute/path/to/project/.issue-delivery.json
-```
-
-`run_checks.py` 与 `slot_manager.py` 都显式读取该文件；缺失时失败，不会静默跳过验收。
+- `slot_manager.py` 内置默认槽位区间 `1–8`（`API_PORT=18000+SLOT_ID`、`WEB_PORT=15000+SLOT_ID`、Worktree `../.worktrees`）；
+- `run_checks.py` 自动探测目标项目栈（`go.mod`、`server/go.mod`、`tsconfig.json`、`web/tsconfig.json`）并直接从 Issue `acceptance_criteria[].command` 取验收命令；
+- `load_issue.py` 直接校验托管平台 Issue 原生 `state`（`open`/`opened`）与可选 `assignees`。
 
 ## 运行入口
 
@@ -104,11 +101,10 @@ cp /absolute/path/to/resource-repo/skills/issue-delivery/.issue-delivery.example
 
 关键参数：
 
-- `projectRoot`：目标项目根目录；
-- `skillRoot`：默认 `.agents/skills/issue-delivery`；
-- `skillsRoot`：默认 `.agents/skills`，三个 sibling 治理 Skill 的父目录；
-- `validateTestSuiteScript`：默认 `<skillRoot>/tools/validate_test_suite.py`；
-- `issue`、`claimReceipt`、`expectedClaimant`：必填；
+- `issue`：**唯一必填参数**（标准 Issue 编号或 URL）；
+- `expectedClaimant`：可选，传入时核验位于 Issue 原生 `assignees`；
+- `projectRoot`：目标项目根目录（默认 `.`）；
+- `skillRoot` / `skillsRoot` / `validateTestSuiteScript`：默认指向 `.agents/skills/issue-delivery` 及其工具；
 - `platform`、`baseRef`、`smokeMode`：按交付环境设置。
 
 自定义安装位置时必须同步传入 `skillRoot`、`skillsRoot` 和 `validateTestSuiteScript`。

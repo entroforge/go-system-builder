@@ -2,19 +2,25 @@
 """WF-E1 局部检查执行器（run_checks.py）。
 
 职责：
-  1. 读取 ``.issue-delivery.json`` 配置，按 ``--mode`` 执行 static / migrate / health /
-     acceptance 四类检查命令。
+  1. 零配置约定优于配置：无需任何 ``.issue-delivery.json`` 即可运行；
+     * ``static``：自动探测项目技术栈（根目录或 ``server/`` 的 ``go.mod`` 执行
+       ``go build ./...`` + ``go vet ./...``；根目录或 ``web/`` 的 ``tsconfig.json``
+       执行 ``npx tsc --noEmit``）；
+     * ``acceptance``：自动回退到 Issue Envelope 的 ``acceptance_criteria[].command``；
+     * ``migrate`` / ``health``：未显式配置时视为空检查通过。
+     （仍兼容可选 ``--config`` 覆盖，但绝不强制要求配置文件存在。）
   2. 命令一律是 **argv 数组**，以 ``shell=False`` 执行：禁止任何 shell 拼接与元字符解释。
   3. **Fail-Fast**：首个失败命令即停止后续命令，并结构化报告失败位置。
   4. 适配器：
-     * ``mock``：不执行任何外部进程，仅登记命令；可按 ``mock.fail_patterns`` 模拟失败；
-     * ``command``：真实执行 argv 数组（测试时使用无害本地进程）。
+     * ``command``（默认）：真实执行 argv 数组；
+     * ``mock``（通过 ``--adapter mock`` 或可选配置开启）：不执行外部进程，仅登记命令。
 
 用法：
     python3 scripts/run_checks.py --project-root <worktree> --issue-envelope <path> \
-        --mode <static|migrate|health|acceptance> --plan-key <key> [--config <path>] [--json]
+        --mode <static|migrate|health|acceptance> --plan-key <key> \
+        [--adapter <auto|command|mock>] [--config <path>] [--json]
 
-退出码：0 全部通过；1 普通失败（配置缺失 / 命令失败 / envelope 不符）；2 人工红线。
+退出码：0 全部通过；1 普通失败（命令失败 / envelope 不符）；2 人工红线。
 """
 
 from __future__ import annotations
@@ -51,7 +57,7 @@ MODES = ("static", "migrate", "health", "acceptance")
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "schema_version": "1.0",
-    "adapter": "mock",
+    "adapter": "command",
     "timeout_seconds": 600,
     "commands": {mode: [] for mode in MODES},
     "env": {},
@@ -103,12 +109,12 @@ def normalize_config_aliases(config: dict[str, Any]) -> dict[str, Any]:
                 commands[mode] = mode_commands
         config["commands"] = commands
     if "adapter" not in config and isinstance(config.get("runtime"), dict):
-        config["adapter"] = config["runtime"].get("adapter", "mock")
+        config["adapter"] = config["runtime"].get("adapter", "command")
     return config
 
 
 def load_config(project_root: Path, config_path: str | None) -> tuple[dict[str, Any], str]:
-    """加载配置；返回 (配置, 实际使用文件路径)。"""
+    """加载可选配置；未提供或文件不存在时直接返回零配置约定默认值。"""
     candidates: list[Path] = []
     if config_path:
         candidates.append(Path(config_path).expanduser())
@@ -123,6 +129,8 @@ def load_config(project_root: Path, config_path: str | None) -> tuple[dict[str, 
             data = _read_json(candidate)
             if isinstance(data, dict):
                 config = _deep_merge(config, data)
+                if "adapter" not in data and isinstance(data.get("runtime"), dict) and data["runtime"].get("adapter"):
+                    config["adapter"] = data["runtime"]["adapter"]
             used = str(candidate)
             break
     return normalize_config_aliases(config), used
@@ -202,7 +210,7 @@ class CommandAdapter:
 
 
 # --------------------------------------------------------------------------- #
-# 命令解析
+# 命令解析与零配置自动探测
 # --------------------------------------------------------------------------- #
 def _normalize_commands(raw: Any) -> list[list[str]]:
     """把配置里的命令统一成 argv 数组；字符串命令用 shlex 拆分（不做 shell 解释）。"""
@@ -219,15 +227,35 @@ def _normalize_commands(raw: Any) -> list[list[str]]:
     return commands
 
 
+def auto_detect_static_commands(project_root: Path) -> list[list[str]]:
+    """按仓库常见目录约定自动探测静态检查命令（零配置开箱即用）。"""
+    detected: list[list[str]] = []
+    if (project_root / "go.mod").is_file():
+        detected.append(["go", "build", "./..."])
+        detected.append(["go", "vet", "./..."])
+    elif (project_root / "server" / "go.mod").is_file():
+        detected.append(["go", "-C", "server", "build", "./..."])
+        detected.append(["go", "-C", "server", "vet", "./..."])
+
+    if (project_root / "tsconfig.json").is_file() and (project_root / "package.json").is_file():
+        detected.append(["npx", "tsc", "--noEmit"])
+    elif (project_root / "web" / "tsconfig.json").is_file() and (project_root / "web" / "package.json").is_file():
+        detected.append(["npx", "tsc", "-p", "web/tsconfig.json", "--noEmit"])
+    return detected
+
+
 def collect_commands(
     mode: str,
     config: dict[str, Any],
     envelope: dict[str, Any],
     mapping: dict[str, Any],
+    project_root: Path | None = None,
 ) -> list[list[str]]:
-    """按 mode 汇总待执行命令；acceptance 缺省时回退到 envelope 的验收命令。"""
+    """按 mode 汇总待执行命令；static 自动探测，acceptance 回退到 envelope 验收命令。"""
     raw = (config.get("commands") or {}).get(mode)
     commands = _normalize_commands(raw)
+    if not commands and mode == "static" and project_root is not None:
+        commands = auto_detect_static_commands(project_root)
     if not commands and mode == "acceptance":
         for ac in envelope.get("acceptance_criteria") or []:
             if not isinstance(ac, dict):
@@ -255,14 +283,16 @@ def run_checks(
     config: dict[str, Any],
     config_used: str,
     slot_id: int = 0,
+    adapter_override: str = "",
 ) -> dict[str, Any]:
+    adapter_name = (adapter_override or str(config.get("adapter", "command"))).lower()
     result: dict[str, Any] = {
         "status": "failed",
         "script": "run_checks",
         "mode": mode,
         "plan_key": plan_key,
-        "adapter": str(config.get("adapter", "mock")),
-        "config": config_used,
+        "adapter": adapter_name,
+        "config": config_used or "auto-detected",
         "commands": [],
         "failed_command": None,
         "errors": [],
@@ -271,12 +301,6 @@ def run_checks(
 
     if mode not in MODES:
         result["errors"].append(f"未知 mode: {mode}")
-        return result
-
-    if not config_used:
-        result["errors"].append(
-            f"未找到配置文件 {DEFAULT_CONFIG_FILENAME}（请在 {project_root} 或其父目录提供）"
-        )
         return result
 
     envelope = _read_json(issue_envelope_path)
@@ -324,13 +348,12 @@ def run_checks(
     for key, value in (config.get("env") or {}).items():
         env[str(key)] = _expand(str(value), mapping)
 
-    commands = collect_commands(mode, config, envelope, mapping)
+    commands = collect_commands(mode, config, envelope, mapping, project_root=project_root)
     if not commands:
-        result["warnings"].append(f"mode={mode} 未配置任何命令，视为空检查通过")
+        result["warnings"].append(f"mode={mode} 未探测到待执行命令，视为空检查通过")
         result["status"] = "ok"
         return result
 
-    adapter_name = str(config.get("adapter", "mock")).lower()
     if adapter_name == "mock":
         mock_cfg = config.get("mock") or {}
         adapter: Any = MockAdapter(
@@ -361,12 +384,13 @@ def run_checks(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="WF-E1 局部检查执行器")
+    parser = argparse.ArgumentParser(description="WF-E1 局部检查执行器（零配置开箱即用）")
     parser.add_argument("--project-root", required=True, help="工作树根目录")
     parser.add_argument("--issue-envelope", required=True, help="issue envelope JSON 路径")
     parser.add_argument("--mode", required=True, choices=list(MODES))
     parser.add_argument("--plan-key", default="")
-    parser.add_argument("--config", default="", help="配置文件路径（默认 .issue-delivery.json）")
+    parser.add_argument("--config", default="", help="可选配置文件覆盖路径（无需提供）")
+    parser.add_argument("--adapter", default="auto", choices=["auto", "command", "mock"], help="执行适配器（默认 auto，零配置时为 command）")
     parser.add_argument("--slot-id", type=int, default=0)
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
@@ -375,6 +399,7 @@ def main(argv: list[str] | None = None) -> int:
     envelope_path = Path(args.issue_envelope).expanduser().resolve()
 
     config, config_used = load_config(project_root, args.config or None)
+    adapter_override = "" if args.adapter == "auto" else args.adapter
     payload = run_checks(
         project_root=project_root,
         issue_envelope_path=envelope_path,
@@ -383,6 +408,7 @@ def main(argv: list[str] | None = None) -> int:
         config=config,
         config_used=config_used,
         slot_id=args.slot_id,
+        adapter_override=adapter_override,
     )
 
     code = 0 if payload.get("status") == "ok" else 1

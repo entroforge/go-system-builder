@@ -22,7 +22,7 @@ Verifies:
   R4. Skill script and Schema referential integrity.
   R5. Blueprint-to-code Phase 0–4 synchronization in references/blueprint.
   R6. Dependency boundary: only declared worktree and artifact paths may escape.
-  R7. WF-E1 safety invariants: claim receipt, round caps, cleanup, no merge.
+  R7. WF-E1 safety invariants: native Issue load, round caps, cleanup, no merge.
 """
 
 from __future__ import annotations
@@ -330,7 +330,7 @@ def check_r7_safety_invariants(root: Path, workflow: str | Path | None = None) -
     source = _read_text(workflow_path)
 
     required_markers = {
-        "claim receipt 参数": "claimReceipt",
+        "原生 Issue 装载": "load_issue.py",
         "expected claimant 校验": "expectedClaimant",
         "全局黑盒收敛上限": "MAX_BLACKBOX_ROUNDS",
         "Investigator 同根因修复上限": "MAX_POST_INVESTIGATOR_SAME_ROOT",

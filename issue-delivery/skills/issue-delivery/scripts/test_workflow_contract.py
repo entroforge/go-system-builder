@@ -33,15 +33,16 @@ class WorkflowContractTest(unittest.TestCase):
         self.assertEqual(len(rooted_calls), len(calls))
         self.assertNotIn("agentic-issue-delivery/scripts/", self.source)
 
-    def test_all_run_checks_calls_pass_slot_id(self) -> None:
+    def test_all_run_checks_calls_pass_slot_id_without_mandatory_config(self) -> None:
         blocks = _script_blocks(self.source, "run_checks.py")
         self.assertEqual(len(blocks), 4)
         for block in blocks:
             self.assertIn('"--slot-id"', block)
             self.assertTrue("String(slotId)" in block or "String(slot.slot_id)" in block)
-            self.assertIn('"--config"', block)
+            self.assertNotIn('"--config"', block)
+            self.assertIn("...checkAdapterArgs", block)
 
-    def test_allocate_and_release_pass_artifacts_dir(self) -> None:
+    def test_allocate_and_release_pass_artifacts_dir_without_config_or_receipt(self) -> None:
         blocks = _script_blocks(self.source, "slot_manager.py")
         allocate = [block for block in blocks if '"allocate"' in block]
         release = [block for block in blocks if '"release"' in block]
@@ -49,7 +50,10 @@ class WorkflowContractTest(unittest.TestCase):
         self.assertEqual(len(release), 1)
         self.assertIn('"--artifacts-dir"', allocate[0])
         self.assertIn('"--artifacts-dir"', release[0])
-        self.assertIn('"--receipt-status"', release[0])
+        self.assertNotIn('"--config"', allocate[0])
+        self.assertNotIn('"--config"', release[0])
+        self.assertNotIn('"--receipt-status"', release[0])
+        self.assertNotIn("claimReceipt", self.source)
 
     def test_publish_call_matches_real_cli(self) -> None:
         blocks = _script_blocks(self.source, "publish_pr.py")
@@ -77,10 +81,10 @@ class WorkflowContractTest(unittest.TestCase):
 
     def test_real_cli_help_exposes_required_flags(self) -> None:
         cases = [
-            ("run_checks.py", ["--help"], ["--slot-id", "--config"]),
+            ("run_checks.py", ["--help"], ["--slot-id", "--adapter"]),
             ("slot_manager.py", ["allocate", "--help"], ["--artifacts-dir"]),
-            ("slot_manager.py", ["release", "--help"], ["--artifacts-dir", "--receipt-status"]),
-            ("publish_pr.py", ["--help"], ["--artifacts-dir", "--smoke"]),
+            ("slot_manager.py", ["release", "--help"], ["--artifacts-dir"]),
+            ("publish_pr.py", ["--help"], ["--artifacts-dir", "--smoke", "--issue-ref"]),
         ]
         for script, prefix, flags in cases:
             with self.subTest(script=script, prefix=prefix):
